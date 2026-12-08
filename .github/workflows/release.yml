@@ -9,11 +9,11 @@ name: Release to AUR
 #
 # Only arch-sense is published here. linuwu-sense-dkms-git is published by hand.
 #
-# Repository secret (Settings > Secrets and variables > Actions), NOT created by
-# this repo's code:
-#   AUR_SSH_PRIVATE_KEY   private half of an SSH key whose public half is added to
-#                         the CPT_Dawn AUR account. Raw PEM/OpenSSH text, or the same
-#                         thing base64-encoded. Use a dedicated key, no passphrase.
+# Repository secret (Settings > Secrets and variables > Actions), set from
+# 1Password by `dots secrets sync` (.op/github.env):
+#   AUR_SSH_PRIVATE_KEY   private half of the shared aur-ci SSH key, whose public half
+#                         is on the CPT_Dawn AUR account. Raw PEM/OpenSSH text, or the
+#                         same thing base64-encoded. No passphrase.
 #
 # Manual runs (workflow_dispatch) are dry runs unless "publish" is ticked: they
 # build and verify the payload but push nothing.
