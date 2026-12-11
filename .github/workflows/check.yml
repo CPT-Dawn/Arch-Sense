@@ -20,6 +20,7 @@ env:
 jobs:
     rust:
         name: fmt, clippy, test
+        timeout-minutes: 10
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
@@ -35,6 +36,7 @@ jobs:
 
     packaging:
         name: makepkg (Arch container)
+        timeout-minutes: 10
         runs-on: ubuntu-latest
         container: archlinux:base-devel
         steps:

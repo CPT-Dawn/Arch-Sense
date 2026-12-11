@@ -1,0 +1,34 @@
+# cargo-deny: advisories, licenses, bans and sources. Run `cargo deny check`.
+# CI runs it in .github/workflows/deny.yml on every push and pull request,
+# and daily, so a new advisory or a yanked crate turns the repo red even
+# when nothing here changes.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory, including unmaintained and unsound crates, fails;
+# so does a yanked crate. Ignore one only here, with a reason.
+yanked = "deny"
+
+[licenses]
+# Permissive licenses only; MPL-2.0 is file-level copyleft and fine to link.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies carry no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
