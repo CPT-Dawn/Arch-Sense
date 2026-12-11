@@ -23,7 +23,7 @@ jobs:
         timeout-minutes: 10
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
             - name: Install system libraries
               run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev pkg-config
             - uses: dtolnay/rust-toolchain@stable
@@ -47,7 +47,7 @@ jobs:
                   useradd -m builder
                   # systemd-analyze verify wants to write here, even with --root.
                   install -d -o builder -g builder /run/systemd
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
               with:
                   fetch-depth: 0
             - name: Hand the checkout to the build user
