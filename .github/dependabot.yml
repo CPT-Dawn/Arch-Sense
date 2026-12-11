@@ -1,0 +1,34 @@
+# Weekly version updates, one grouped PR per ecosystem (majors on their
+# own). Security updates are on in the repo settings and arrive as soon as
+# an advisory lands, whatever this schedule says.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Let a fresh release settle before it is proposed (security updates
+    # skip this and the schedule).
+    cooldown:
+      default-days: 3
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Let a fresh release settle before it is proposed (security updates
+    # skip this and the schedule).
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "chore(deps)"
