@@ -23,13 +23,14 @@ jobs:
         timeout-minutes: 10
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Install system libraries
               run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev pkg-config
-            - uses: dtolnay/rust-toolchain@stable
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
               with:
+                  toolchain: stable
                   components: rustfmt, clippy
-            - uses: Swatinem/rust-cache@v2
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
             - run: cargo fmt --check
             - run: cargo clippy --all-targets --locked -- -D warnings
             - run: cargo test --locked
@@ -47,7 +48,7 @@ jobs:
                   useradd -m builder
                   # systemd-analyze verify wants to write here, even with --root.
                   install -d -o builder -g builder /run/systemd
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
             - name: Hand the checkout to the build user

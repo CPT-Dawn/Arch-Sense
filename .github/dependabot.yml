@@ -20,6 +20,9 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    # rust-toolchain's tags name Rust versions, not releases of the action.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
     schedule:
       interval: weekly
       day: monday
