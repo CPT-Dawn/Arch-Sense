@@ -54,11 +54,22 @@ fn lighting_backend(detection: Detection, keyboard: &UsbAccess) -> String {
     match detection {
         Detection::Backend(backend) => {
             let access = match (backend, keyboard) {
-                (LightingBackend::UsbHid, UsbAccess::PermissionDenied) => " (no access)",
-                (LightingBackend::UsbHid, UsbAccess::Error(_)) => " (unreachable)",
-                _ => "",
+                (LightingBackend::FourZone, _) => None,
+                (_, UsbAccess::PermissionDenied) => Some("no access"),
+                (_, UsbAccess::Error(_)) => Some("unreachable"),
+                _ => None,
             };
-            format!("{} keyboard{access}", backend.name())
+            let notes: Vec<&str> = backend
+                .experimental()
+                .map(|_| "experimental")
+                .into_iter()
+                .chain(access)
+                .collect();
+            if notes.is_empty() {
+                format!("{} keyboard", backend.name())
+            } else {
+                format!("{} keyboard ({})", backend.name(), notes.join(", "))
+            }
         }
         Detection::Unsupported(_) => "Keyboard not supported".to_string(),
         Detection::None => "No keyboard lighting".to_string(),

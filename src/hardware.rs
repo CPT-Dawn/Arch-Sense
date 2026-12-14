@@ -13,8 +13,8 @@ use anyhow::{Context, Result, bail};
 use crate::capabilities::{Capability, Laptop, detect};
 use crate::constants::setup_hint;
 use crate::doctor::{self, Membership, Report};
-use crate::keyboard::{KeyboardTransport, UsbAccess, keyboard_access};
-use crate::lighting::{self, Detection, Lighting, saved};
+use crate::keyboard::{KeyboardTransport, UsbAccess, keyboard_access, sunrex_access};
+use crate::lighting::{self, Detection, Lighting, LightingBackend, saved};
 use crate::machine::MachineRoot;
 use crate::models::{Battery, BatteryState, FanMode, SensorMetric, SensorSnapshot};
 
@@ -204,8 +204,11 @@ pub(crate) fn collect_snapshot(
         })
         .collect();
     let sensors = read_sensors(m, &laptop, nvidia_smi);
-    let keyboard = keyboard_access(m);
     let lighting = lighting::detect(m);
+    let keyboard = match lighting.backend() {
+        Some(LightingBackend::SunrexUsb) => sunrex_access(m),
+        _ => keyboard_access(m),
+    };
     let model = read_optional_string(&m.dmi_product_name());
 
     HardwareSnapshot {

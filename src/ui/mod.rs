@@ -5,6 +5,7 @@
 //! - [`list`]: the scrollable settings list, grouped by section;
 //! - [`preview`]: the keyboard preview, pinned below the list while a Lighting row is selected;
 //! - [`unsupported`]: in its place, the "not supported yet" panel for a keyboard we can't drive;
+//! - [`experimental`]: above the preview, a note while the Lighting Backend is experimental;
 //! - [`footer`]: status on the left, key hints on the right;
 //! - [`overlay`]: any modal, drawn over everything.
 //!
@@ -13,6 +14,7 @@
 
 mod cards;
 mod doctor;
+mod experimental;
 mod footer;
 mod header;
 mod list;
@@ -24,7 +26,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
-use crate::lighting::Detection;
+use crate::lighting::{Detection, LightingBackend};
 use crate::settings::Section;
 use crate::theme::Theme;
 
@@ -65,15 +67,27 @@ fn draw_dashboard(frame: &mut Frame, app: &App) {
     overlay::draw(frame, area, app);
 }
 
-/// Rows reserved below the list for the keyboard preview, while a Lighting row is selected.
+/// Rows reserved below the list: the experimental note, then the keyboard
+/// preview while a Lighting row is selected (or the unsupported panel).
 fn pinned_height(app: &App) -> u16 {
-    if preview_shown(app) {
+    let note = if experimental(app).is_some() {
+        experimental::HEIGHT
+    } else {
+        0
+    };
+    note + if preview_shown(app) {
         preview::HEIGHT
     } else if unsupported_keyboard(app) {
         unsupported::HEIGHT
     } else {
         0
     }
+}
+
+/// The experimental backend driving the keyboard, with where to report on it.
+fn experimental(app: &App) -> Option<(LightingBackend, &'static str)> {
+    let backend = app.detection.backend()?;
+    Some((backend, backend.experimental()?))
 }
 
 fn preview_shown(app: &App) -> bool {
@@ -86,6 +100,18 @@ fn unsupported_keyboard(app: &App) -> bool {
 }
 
 fn draw_pinned(frame: &mut Frame, area: Rect, app: &App) {
+    let area = match experimental(app) {
+        Some((backend, report_url)) => {
+            let [note, rest] = Layout::vertical([
+                Constraint::Length(experimental::HEIGHT),
+                Constraint::Fill(1),
+            ])
+            .areas(area);
+            experimental::draw(frame, note, backend, report_url);
+            rest
+        }
+        None => area,
+    };
     if let Detection::Unsupported(keyboard) = app.detection
         && unsupported_keyboard(app)
     {

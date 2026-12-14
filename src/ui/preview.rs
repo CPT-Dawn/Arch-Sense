@@ -58,7 +58,10 @@ fn key_colour(lighting: &Lighting, across: f64, row: usize, key: usize, t: f64) 
     } else {
         0.0
     };
-    let backwards = matches!(lighting.direction, "Left" | "Up" | "Counter-CW");
+    let backwards = matches!(
+        lighting.direction,
+        "Left" | "Up" | "Counter-CW" | "Reversed"
+    );
     let heading = if uses.direction && backwards {
         -1.0
     } else {
