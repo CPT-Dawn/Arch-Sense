@@ -3,7 +3,7 @@
 mod common;
 
 use std::fs;
-use std::process::Command;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use arch_sense::fixture::{FakeMachine, FakeMachineBuilder};
@@ -278,12 +278,14 @@ fn a_hung_nvidia_smi_cannot_stall_the_hardware_worker() {
         write_started.elapsed()
     );
 
-    let leftovers = Command::new("pgrep")
-        .args(["-fx", "sleep 30"])
-        .output()
-        .expect("pgrep");
+    // The fake nvidia-smi wrote its own PID; any other `sleep 30` on the
+    // machine (a build script, another program) is none of this test's business.
+    let mut pid_file = fake.machine().nvidia_smi().into_os_string();
+    pid_file.push(".pid");
+    let pid = fs::read_to_string(&pid_file).expect("the fake nvidia-smi ran");
+    let pid = pid.trim();
     assert!(
-        leftovers.stdout.is_empty(),
-        "the timed-out nvidia-smi was not reaped"
+        !Path::new(&format!("/proc/{pid}")).exists(),
+        "the timed-out nvidia-smi (pid {pid}) was not reaped"
     );
 }

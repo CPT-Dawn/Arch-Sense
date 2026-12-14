@@ -215,8 +215,13 @@ impl FakeMachineBuilder {
     }
 
     /// An `nvidia-smi` that never answers, like one stuck on a wedged driver.
+    /// Each run writes its PID beside itself (`nvidia-smi.pid`) before it hangs,
+    /// so a test can check that exact process is gone.
     pub fn nvidia_smi_hangs(self) -> Self {
-        self.executable(MachineRoot::nvidia_smi, "#!/bin/sh\nexec sleep 30\n")
+        self.executable(
+            MachineRoot::nvidia_smi,
+            "#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 30\n",
+        )
     }
 
     /// Linuwu-Sense's own unlabelled `acer` chip: temp1 is the CPU, temp2 the GPU,
