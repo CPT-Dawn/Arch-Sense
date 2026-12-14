@@ -10,14 +10,17 @@
 
 mod four_zone;
 pub mod saved;
+mod sunrex_usb;
 mod usb_hid;
 
 use std::fmt;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 
-use crate::keyboard::{KeyboardTransport, UsbAccess, keyboard_access};
+use crate::keyboard::{
+    KeyboardTransport, SUNREX_PRODUCT_ID, SUNREX_VENDOR_ID, UsbAccess, keyboard_access, sunrex_node,
+};
 use crate::machine::MachineRoot;
 
 /// The mechanism that drives a keyboard's RGB.
@@ -27,6 +30,9 @@ pub enum LightingBackend {
     UsbHid,
     /// Linuwu-Sense's `four_zoned_kb` attributes: effects, plus a colour per zone.
     FourZone,
+    /// The PH16-72's Jing-Mold keyboard (`05af:666a`), spoken to through hidraw
+    /// feature reports. Experimental: untested on a real keyboard.
+    SunrexUsb,
 }
 
 impl LightingBackend {
@@ -35,6 +41,7 @@ impl LightingBackend {
         match self {
             Self::UsbHid => "USB HID",
             Self::FourZone => "Four-Zone",
+            Self::SunrexUsb => "Sunrex USB",
         }
     }
 
@@ -43,6 +50,7 @@ impl LightingBackend {
         match self {
             Self::UsbHid => &usb_hid::EFFECTS,
             Self::FourZone => &four_zone::EFFECTS,
+            Self::SunrexUsb => &sunrex_usb::EFFECTS,
         }
     }
 
@@ -56,13 +64,14 @@ impl LightingBackend {
         match self {
             Self::UsbHid => &usb_hid::DIRECTIONS,
             Self::FourZone => &four_zone::DIRECTIONS,
+            Self::SunrexUsb => &sunrex_usb::DIRECTIONS,
         }
     }
 
     /// How many zones the backend colours separately (1 for a whole keyboard).
     pub fn zones(self) -> usize {
         match self {
-            Self::UsbHid => 1,
+            Self::UsbHid | Self::SunrexUsb => 1,
             Self::FourZone => four_zone::ZONES,
         }
     }
@@ -71,7 +80,16 @@ impl LightingBackend {
     pub fn has_random_colour(self) -> bool {
         match self {
             Self::UsbHid => true,
-            Self::FourZone => false,
+            Self::FourZone | Self::SunrexUsb => false,
+        }
+    }
+
+    /// Where to report how an experimental backend behaves on real hardware;
+    /// `None` for a backend that is known to work.
+    pub fn experimental(self) -> Option<&'static str> {
+        match self {
+            Self::SunrexUsb => Some(SUNREX_REPORT_URL),
+            Self::UsbHid | Self::FourZone => None,
         }
     }
 
@@ -92,7 +110,8 @@ impl LightingBackend {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Effect {
     pub name: &'static str,
-    /// The backend's own number for the effect (a USB HID opcode, a Four-Zone mode).
+    /// The backend's own number for the effect (a USB HID opcode, a Four-Zone
+    /// mode, a Sunrex USB effect code).
     pub code: u8,
     /// The parameters the effect uses; the UI hides the rest.
     pub uses: Uses,
@@ -206,6 +225,9 @@ impl Lighting {
     }
 }
 
+/// Where owners of the PH16-72 report how the experimental Sunrex USB backend behaves.
+pub const SUNREX_REPORT_URL: &str = "https://github.com/CPT-Dawn/Arch-Sense/issues/3";
+
 /// Where to learn how to help support a keyboard Arch-Sense can't drive yet.
 pub const CONTRIBUTING_URL: &str = "https://github.com/CPT-Dawn/Arch-Sense#contributing";
 
@@ -218,17 +240,29 @@ pub struct UnsupportedKeyboard {
 }
 
 impl fmt::Display for UnsupportedKeyboard {
-    /// E.g. `Jing-Mold 05af:666a`.
+    /// E.g. `Jing-Mold per-key 05af:766a`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {:04x}:{:04x}", self.name, self.vendor, self.product)
     }
 }
 
-const UNSUPPORTED_KEYBOARDS: [UnsupportedKeyboard; 1] = [UnsupportedKeyboard {
-    vendor: 0x05af,
-    product: 0x666a,
-    name: "Jing-Mold",
-}];
+/// The PH16-72 keyboard's per-key siblings: Acer's driver lights them with a
+/// frame of colours per key, not the Sunrex USB effect reports.
+const UNSUPPORTED_KEYBOARDS: [UnsupportedKeyboard; 5] = [
+    per_key(0x766a),
+    per_key(0x766b),
+    per_key(0x766c),
+    per_key(0x766d),
+    per_key(0x766e),
+];
+
+const fn per_key(product: u16) -> UnsupportedKeyboard {
+    UnsupportedKeyboard {
+        vendor: 0x05af,
+        product,
+        name: "Jing-Mold per-key",
+    }
+}
 
 /// What [`detect`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,37 +286,45 @@ impl Detection {
 }
 
 /// Finds the keyboard's Lighting Backend on `machine`: Four-Zone when
-/// Linuwu-Sense exposes it, otherwise USB HID when that keyboard is plugged in,
-/// otherwise a known unsupported keyboard, otherwise nothing.
+/// Linuwu-Sense exposes it, otherwise USB HID or Sunrex USB when that keyboard
+/// is plugged in, otherwise a known unsupported keyboard, otherwise nothing.
 pub fn detect(machine: &MachineRoot) -> Detection {
+    let usb = usb_ids(machine);
     if machine.four_zone_kb_dir().is_dir() {
         Detection::Backend(LightingBackend::FourZone)
     } else if keyboard_access(machine) != UsbAccess::NotFound {
         Detection::Backend(LightingBackend::UsbHid)
+    } else if usb.contains(&(SUNREX_VENDOR_ID, SUNREX_PRODUCT_ID)) {
+        Detection::Backend(LightingBackend::SunrexUsb)
     } else {
-        unsupported_keyboard(machine).map_or(Detection::None, Detection::Unsupported)
+        UNSUPPORTED_KEYBOARDS
+            .iter()
+            .find(|keyboard| usb.contains(&(keyboard.vendor, keyboard.product)))
+            .map_or(Detection::None, Detection::Unsupported)
     }
 }
 
-fn unsupported_keyboard(machine: &MachineRoot) -> Option<&'static UnsupportedKeyboard> {
+/// The `(vendor, product)` of every USB device plugged into `machine`.
+fn usb_ids(machine: &MachineRoot) -> Vec<(u16, u16)> {
     let id = |device: &Path, attr: &str| {
         let text = std::fs::read_to_string(device.join(attr)).ok()?;
         u16::from_str_radix(text.trim(), 16).ok()
     };
-    std::fs::read_dir(machine.usb_devices_dir())
-        .ok()?
+    let Ok(entries) = std::fs::read_dir(machine.usb_devices_dir()) else {
+        return Vec::new();
+    };
+    entries
         .flatten()
-        .find_map(|entry| {
+        .filter_map(|entry| {
             let device = entry.path();
-            let (vendor, product) = (id(&device, "idVendor")?, id(&device, "idProduct")?);
-            UNSUPPORTED_KEYBOARDS
-                .iter()
-                .find(|keyboard| (keyboard.vendor, keyboard.product) == (vendor, product))
+            Some((id(&device, "idVendor")?, id(&device, "idProduct")?))
         })
+        .collect()
 }
 
-/// Sends `lighting` to its backend's hardware: USB HID packets go through
-/// `keyboard`, Linuwu-Sense attributes resolve under `machine`.
+/// Sends `lighting` to its backend's hardware: USB HID packets and Sunrex USB
+/// feature reports go through `keyboard`, Linuwu-Sense attributes resolve
+/// under `machine`.
 pub fn apply(
     lighting: &Lighting,
     machine: &MachineRoot,
@@ -291,5 +333,13 @@ pub fn apply(
     match lighting.backend {
         LightingBackend::UsbHid => keyboard.send(&usb_hid::packets(lighting)),
         LightingBackend::FourZone => four_zone::write(lighting, machine),
+        LightingBackend::SunrexUsb => {
+            let node = sunrex_node(machine).ok_or_else(|| {
+                anyhow!(
+                    "no hidraw node of the Sunrex USB keyboard (05af:666a) has its lighting interface (Usage Page 0xFF02)"
+                )
+            })?;
+            keyboard.set_features(&node, &sunrex_usb::reports(lighting))
+        }
     }
 }

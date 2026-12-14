@@ -241,18 +241,83 @@ fn an_unsupported_keyboard_is_a_warning_with_a_way_to_help() {
     let report = diagnose(
         healthy()
             .without(|m| m.usb_devices_dir())
-            .jing_mold_keyboard()
-            .acer("Predator PH16-72"),
+            .per_key_keyboard(),
         Membership::Member,
     );
 
     let problem = only_problem(&report);
     assert_eq!(problem.name, "Lighting Backend");
     assert_eq!(problem.status, Status::Warn);
-    assert!(problem.detail.contains("05af:666a"), "{report}");
+    assert!(problem.detail.contains("05af:766a"), "{report}");
     assert!(remedy(problem).contains("issues"));
     assert!(remedy(problem).contains("Arch-Sense#contributing"));
     assert_eq!(report.exit_code(), 0);
+}
+
+fn ph16_72() -> FakeMachineBuilder {
+    healthy()
+        .without(|m| m.usb_devices_dir())
+        .acer("Predator PH16-72")
+        .sunrex_keyboard()
+}
+
+const ISSUE_3: &str = "https://github.com/CPT-Dawn/Arch-Sense/issues/3";
+
+#[test]
+fn a_sunrex_usb_keyboard_is_experimental_and_asks_for_a_report() {
+    let report = diagnose(ph16_72(), Membership::Member);
+
+    let problem = only_problem(&report);
+    assert_eq!(problem.name, "Lighting Backend");
+    assert_eq!(problem.status, Status::Info);
+    assert!(
+        problem.detail.contains("Sunrex USB (05af:666a)"),
+        "{report}"
+    );
+    assert!(problem.detail.contains("experimental"), "{report}");
+    assert!(remedy(problem).contains("untested"), "{report}");
+    assert!(remedy(problem).contains(ISSUE_3), "{report}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Root opens read-only files, so permission tests can't fail there.
+fn running_as_root() -> bool {
+    Membership::current(&arch_sense::machine::MachineRoot::system()) == Membership::Root
+}
+
+#[test]
+fn a_sunrex_usb_keyboard_that_cant_be_opened_points_at_udev() {
+    if running_as_root() {
+        eprintln!("skipped: root ignores read-only files");
+        return;
+    }
+    let report = diagnose(
+        ph16_72().read_only(|m| m.hidraw_node("hidraw1")),
+        Membership::Member,
+    );
+
+    let problem = only_problem(&report);
+    assert_eq!(problem.name, "Lighting Backend");
+    assert_eq!(problem.status, Status::Warn);
+    assert!(problem.detail.contains("can't be opened"), "{report}");
+    assert!(problem.detail.contains("experimental"), "{report}");
+    assert!(remedy(problem).contains("udevadm trigger"), "{report}");
+}
+
+#[test]
+fn a_sunrex_usb_keyboard_without_its_lighting_node_says_which_is_missing() {
+    let report = diagnose(
+        healthy()
+            .without(|m| m.usb_devices_dir())
+            .usb_device(0x05af, 0x666a),
+        Membership::Member,
+    );
+
+    let problem = only_problem(&report);
+    assert_eq!(problem.name, "Lighting Backend");
+    assert_eq!(problem.status, Status::Warn);
+    assert!(problem.detail.contains("0xFF02"), "{report}");
+    assert!(remedy(problem).contains(ISSUE_3), "{report}");
 }
 
 #[test]
@@ -379,7 +444,11 @@ fn every_check_that_is_not_ok_carries_a_remedy() {
             healthy().ene_kb5130(),
             healthy()
                 .without(|m| m.usb_devices_dir())
-                .jing_mold_keyboard(),
+                .per_key_keyboard(),
+            healthy().without(|m| m.usb_devices_dir()).sunrex_keyboard(),
+            healthy()
+                .without(|m| m.usb_devices_dir())
+                .usb_device(0x05af, 0x666a),
             FakeMachine::builder().predator_sense(),
             FakeMachine::builder().ph16_71_without_dmi_entry(),
         ]

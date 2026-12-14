@@ -27,8 +27,7 @@ fn jing_mold() -> FakeMachineBuilder {
     FakeMachine::builder()
         .predator_sense()
         .sensors()
-        .product_name("Predator PH16-72")
-        .jing_mold_keyboard()
+        .per_key_keyboard()
 }
 
 #[test]
@@ -38,7 +37,7 @@ fn an_unsupported_keyboard_gets_an_explanation_and_a_way_to_help() {
     let screen = app.screen();
 
     assert!(screen.contains("isn't supported yet"), "{screen}");
-    assert!(screen.contains("Jing-Mold 05af:666a"), "{screen}");
+    assert!(screen.contains("Jing-Mold per-key 05af:766a"), "{screen}");
     assert!(screen.contains("USB captures"), "{screen}");
     assert!(screen.contains(CONTRIBUTING), "{screen}");
     assert!(!app.setting_labels().contains(&"Effect".to_string()));
@@ -89,6 +88,7 @@ fn nothing_is_ever_written_to_an_unsupported_keyboard() {
     drop(app);
 
     assert!(keyboard.sent().is_empty(), "no USB transactions");
+    assert!(keyboard.features().is_empty(), "no feature reports");
     assert!(
         !fake.machine().four_zone_kb_dir().exists(),
         "no Four-Zone attributes were conjured"

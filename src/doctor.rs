@@ -12,8 +12,11 @@ use std::path::{Path, PathBuf};
 
 use crate::capabilities::{self, SenseInterface};
 use crate::constants::JOIN_GROUP;
-use crate::keyboard::{USB_HID_PRODUCT_ID, USB_HID_VENDOR_ID, UsbAccess, keyboard_access};
-use crate::lighting::{self, CONTRIBUTING_URL, Detection, LightingBackend};
+use crate::keyboard::{
+    SUNREX_PRODUCT_ID, SUNREX_VENDOR_ID, USB_HID_PRODUCT_ID, USB_HID_VENDOR_ID, UsbAccess,
+    keyboard_access, sunrex_access,
+};
+use crate::lighting::{self, CONTRIBUTING_URL, Detection, LightingBackend, SUNREX_REPORT_URL};
 use crate::machine::MachineRoot;
 
 const MODULE: &str = "linuwu_sense";
@@ -606,6 +609,7 @@ fn lighting(machine: &MachineRoot) -> Check {
     match lighting::detect(machine) {
         Detection::Backend(LightingBackend::FourZone) => Check::ok(NAME, "Four-Zone"),
         Detection::Backend(LightingBackend::UsbHid) => usb_hid_lighting(machine),
+        Detection::Backend(LightingBackend::SunrexUsb) => sunrex_usb_lighting(machine),
         Detection::Unsupported(keyboard) => Check::not_ok(
             NAME,
             Status::Warn,
@@ -644,6 +648,34 @@ fn usb_hid_lighting(machine: &MachineRoot) -> Check {
             Status::Warn,
             format!("USB HID keyboard: {error}"),
             format!("Report it at {NEW_ISSUE} with this output"),
+        ),
+    }
+}
+
+/// Sunrex USB is experimental, so even a keyboard we can open gets a note
+/// asking how it went.
+fn sunrex_usb_lighting(machine: &MachineRoot) -> Check {
+    const NAME: &str = "Lighting Backend";
+    match sunrex_access(machine) {
+        UsbAccess::Accessible | UsbAccess::NotFound => Check::not_ok(
+            NAME,
+            Status::Info,
+            format!("Sunrex USB ({SUNREX_VENDOR_ID:04x}:{SUNREX_PRODUCT_ID:04x}), experimental"),
+            format!(
+                "This backend is untested on a real keyboard: tell us whether the lighting changes at {SUNREX_REPORT_URL}"
+            ),
+        ),
+        UsbAccess::PermissionDenied => Check::not_ok(
+            NAME,
+            Status::Warn,
+            "Sunrex USB keyboard (experimental) found, but its hidraw node can't be opened",
+            "Fix Permissions above, then `sudo udevadm trigger` (or reboot)",
+        ),
+        UsbAccess::Error(error) => Check::not_ok(
+            NAME,
+            Status::Warn,
+            format!("Sunrex USB keyboard (experimental): {error}"),
+            format!("Report it at {SUNREX_REPORT_URL} with this output"),
         ),
     }
 }

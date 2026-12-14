@@ -4,6 +4,17 @@
 use super::FakeMachineBuilder;
 use crate::machine::MachineRoot;
 
+/// How hidraw's uevent names the Sunrex keyboard: USB bus, vendor, product.
+const SUNREX_HID_ID: &str = "0003:000005AF:0000666A";
+/// The start of a boot keyboard's report descriptor: Usage Page (Generic Desktop), Usage (Keyboard).
+const KEYBOARD_DESCRIPTOR: [u8; 6] = [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01];
+/// A vendor lighting interface: Usage Page (0xFF02), Usage (1), Collection,
+/// 8 one-byte feature fields, End Collection.
+const SUNREX_LIGHTING_DESCRIPTOR: [u8; 21] = [
+    0x06, 0x02, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08,
+    0x95, 0x08, 0xB1, 0x02, 0xC0,
+];
+
 /// The kernel release fake machines run unless told otherwise.
 const KERNEL_RELEASE: &str = "6.18.2-arch1-1";
 
@@ -147,6 +158,29 @@ impl FakeMachineBuilder {
         )
     }
 
+    /// HID device `hidraw<index>` with uevent `HID_ID=<hid_id>` (e.g.
+    /// `0003:000005AF:0000666A`), report descriptor `descriptor`, and its
+    /// device node, openable by the current user.
+    pub fn hidraw(self, index: usize, hid_id: &str, descriptor: &[u8]) -> Self {
+        let device = move |m: &MachineRoot| m.hidraw_dir().join(format!("hidraw{index}/device"));
+        let uevent = format!("DRIVER=hid-generic\nHID_ID={hid_id}\nHID_NAME=Jing-Mold Keyboard\n");
+        self.file(move |m| device(m).join("uevent"), uevent)
+            .file(
+                move |m| device(m).join("report_descriptor"),
+                descriptor.to_vec(),
+            )
+            .file(move |m| m.hidraw_node(&format!("hidraw{index}")), "")
+    }
+
+    /// The PH16-72's Jing-Mold keyboard (`05af:666a`), driven by the
+    /// experimental Sunrex USB backend: its typing interface on `hidraw0` and
+    /// its lighting interface (vendor Usage Page 0xFF02) on `hidraw1`.
+    pub fn sunrex_keyboard(self) -> Self {
+        self.usb_device(0x05af, 0x666a)
+            .hidraw(0, SUNREX_HID_ID, &KEYBOARD_DESCRIPTOR)
+            .hidraw(1, SUNREX_HID_ID, &SUNREX_LIGHTING_DESCRIPTOR)
+    }
+
     /// A USB device `vendor:product`, e.g. a keyboard Arch-Sense can't drive yet.
     pub fn usb_device(self, vendor: u16, product: u16) -> Self {
         let device = |m: &MachineRoot| m.usb_devices_dir().join("1-7");
@@ -160,9 +194,10 @@ impl FakeMachineBuilder {
         )
     }
 
-    /// The PH16-72's Jing-Mold keyboard (`05af:666a`), which no backend drives yet.
-    pub fn jing_mold_keyboard(self) -> Self {
-        self.usb_device(0x05af, 0x666a)
+    /// A Jing-Mold per-key keyboard (`05af:766a`), the PH16-72 keyboard's
+    /// sibling, which no backend drives yet.
+    pub fn per_key_keyboard(self) -> Self {
+        self.usb_device(0x05af, 0x766a)
     }
 
     /// Boot Restore enabled with `systemctl enable arch-sense.service`.

@@ -44,6 +44,8 @@ const DKMS_MOK_CERT: &str = "mok.pub";
 const SECURE_BOOT_VAR: &str =
     "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const HIDRAW_DIR: &str = "/sys/class/hidraw";
+/// Where the kernel puts device nodes, `hidrawN` among them.
+const DEV_DIR: &str = "/dev";
 /// Where a PH16-71 owner forces the Predator v4 quirk until upstream Linuwu-Sense
 /// knows the model again (0x7375646F/Linuwu-Sense#152).
 const PH16_71_MODPROBE_CONF: &str = "/etc/modprobe.d/linuwu-sense-ph16-71.conf";
@@ -241,6 +243,11 @@ impl MachineRoot {
     /// The hidraw class folder, one `hidrawN` per HID device.
     pub fn hidraw_dir(&self) -> PathBuf {
         self.resolve(HIDRAW_DIR)
+    }
+
+    /// The character device of hidraw device `name`, e.g. `/dev/hidraw1`.
+    pub fn hidraw_node(&self, name: &str) -> PathBuf {
+        self.resolve(DEV_DIR).join(name)
     }
 
     /// The modprobe options file that forces `predator_v4=1` on a PH16-71.

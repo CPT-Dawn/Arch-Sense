@@ -401,6 +401,14 @@ impl arch_sense::keyboard::KeyboardTransport for DeniedKeyboard {
     fn send(&mut self, _packets: &[Packet]) -> anyhow::Result<()> {
         Err(anyhow::anyhow!("Access denied").context("USB transfer failed"))
     }
+
+    fn set_features(
+        &mut self,
+        _node: &std::path::Path,
+        _reports: &[arch_sense::keyboard::FeatureReport],
+    ) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("Access denied").context("feature report failed"))
+    }
 }
 
 #[test]

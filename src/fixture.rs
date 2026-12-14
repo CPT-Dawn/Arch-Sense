@@ -351,7 +351,7 @@ impl FakeMachineBuilder {
     fn file(
         mut self,
         path: impl FnOnce(&MachineRoot) -> PathBuf + 'static,
-        contents: impl Into<String>,
+        contents: impl Into<Vec<u8>>,
     ) -> Self {
         let contents = contents.into();
         self.steps.push(Box::new(move |machine| {

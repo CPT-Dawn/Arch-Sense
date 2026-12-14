@@ -244,3 +244,26 @@ fn a_corrupt_file_is_an_error_not_a_silent_reset() {
         assert!(saved::load(&fake.machine()).is_err(), "{garbage}");
     }
 }
+
+#[test]
+fn sunrex_usb_lighting_is_saved_by_name_and_round_trips() {
+    let fake = FakeMachine::builder()
+        .sunrex_keyboard()
+        .build()
+        .expect("fake machine");
+    let backend = LightingBackend::SunrexUsb;
+    let snake = Lighting {
+        effect: backend.effect("Snake").unwrap(),
+        colours: vec![Colour::Rgb(Rgb::new(0x12, 0x34, 0xAB))],
+        brightness: 60,
+        speed: 70,
+        direction: "Reversed",
+        ..backend.default_lighting()
+    };
+
+    saved::save(&fake.machine(), &snake).expect("saves");
+
+    assert_eq!(saved_json(&fake)["backend"], "sunrex-usb");
+    assert_eq!(saved_json(&fake)["direction"], "Reversed");
+    assert_eq!(saved::load(&fake.machine()).expect("loads"), Some(snake));
+}

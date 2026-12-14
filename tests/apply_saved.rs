@@ -197,3 +197,48 @@ fn boot_restore_survives_a_corrupt_saved_lighting_file() {
 
     assert!(keyboard.sent().is_empty());
 }
+
+#[test]
+fn boot_restore_matches_applying_in_the_ui_on_sunrex_usb() {
+    use arch_sense::lighting::{self, LightingBackend, saved};
+
+    let backend = LightingBackend::SunrexUsb;
+    let lighting = arch_sense::lighting::Lighting {
+        effect: backend.effect("Wave").unwrap(),
+        brightness: 70,
+        speed: 40,
+        direction: "Reversed",
+        ..backend.default_lighting()
+    };
+    let build = || {
+        FakeMachine::builder()
+            .predator_sense()
+            .sunrex_keyboard()
+            .build()
+            .unwrap()
+    };
+
+    let ui = build();
+    let mut ui_keyboard = RecordingTransport::default();
+    lighting::apply(&lighting, &ui.machine(), &mut ui_keyboard).unwrap();
+
+    let boot = build();
+    saved::save(&boot.machine(), &lighting).unwrap();
+    let mut boot_keyboard = RecordingTransport::default();
+    apply_saved_lighting(&boot.machine(), &mut boot_keyboard).unwrap();
+
+    // Same reports; the node differs only by each fake's temp folder.
+    let reports = |keyboard: &RecordingTransport| -> Vec<_> {
+        keyboard
+            .features()
+            .into_iter()
+            .map(|(_, reports)| reports)
+            .collect()
+    };
+    assert_eq!(reports(&ui_keyboard).len(), 1);
+    assert_eq!(reports(&boot_keyboard), reports(&ui_keyboard));
+    assert_eq!(
+        boot_keyboard.features()[0].0,
+        boot.machine().hidraw_node("hidraw1")
+    );
+}

@@ -144,6 +144,7 @@ fn backend_id(backend: LightingBackend) -> &'static str {
     match backend {
         LightingBackend::UsbHid => "usb-hid",
         LightingBackend::FourZone => "four-zone",
+        LightingBackend::SunrexUsb => "sunrex-usb",
     }
 }
 
@@ -151,6 +152,7 @@ fn backend_from_id(id: &str) -> Option<LightingBackend> {
     match id {
         "usb-hid" => Some(LightingBackend::UsbHid),
         "four-zone" => Some(LightingBackend::FourZone),
+        "sunrex-usb" => Some(LightingBackend::SunrexUsb),
         _ => None,
     }
 }
