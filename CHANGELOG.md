@@ -2,6 +2,12 @@
 
 What changed in each release. The full notes for every version are on [GitHub Releases](https://github.com/CPT-Dawn/Arch-Sense/releases).
 
+## 2.1.1 (2026-12-14)
+
+A test fix so the AUR package builds again; the app itself is unchanged.
+
+- **Build:** the test that checks a hung `nvidia-smi` gets cleaned up looked for any process named `sleep 30` on the whole machine. When another program was sleeping for 30 seconds, `makepkg`'s check step failed and the package didn't install. The test now checks the exact process it started.
+
 ## 2.1.0 (2026-12-14)
 
 An experimental Lighting Backend for the Predator PH16-72's keyboard; no config, CLI or file-location changes.
