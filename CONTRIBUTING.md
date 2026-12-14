@@ -50,7 +50,7 @@ Keep the GIF under 8 MB.
 
 ## Support a new keyboard
 
-Some keyboards can't be driven yet; the Jing-Mold `05af:666a` in the Predator PH16-72 is the known example. Adding one means learning how the keyboard is spoken to, and that takes **USB captures** from someone who owns it:
+Some keyboards can't be driven yet; the Jing-Mold per-key keyboards (`05af:766a` to `766e`) are the known examples. Adding one means learning how the keyboard is spoken to, and that takes **USB captures** from someone who owns it:
 
 1. Run `lsusb` and `arch-sense doctor` and note the keyboard's `vendor:product` ID.
 2. On Windows, install [Wireshark](https://www.wireshark.org/) with USBPcap and start capturing on the keyboard's USB hub.
@@ -58,6 +58,10 @@ Some keyboards can't be driven yet; the Jing-Mold `05af:666a` in the Predator PH
 4. Open an issue with the `lsusb` line, the Doctor output, the capture files (`.pcapng`) and your notes.
 
 That's how the USB HID support came to be: [ph16-71-rgb](https://github.com/Order52/ph16-71-rgb) documented the PH16-71's packets, and Arch-Sense speaks them.
+
+### Test the experimental Sunrex USB backend
+
+The Predator PH16-72's Jing-Mold `05af:666a` has an experimental Lighting Backend built from a decompiled Windows driver, not from captures. If you own one, change a few effects, colours and the direction in Arch-Sense, then post what the keyboard did and your `arch-sense doctor` output on [issue #3](https://github.com/CPT-Dawn/Arch-Sense/issues/3). A report that nothing lights up helps as much as one that everything works. [docs/hardware.md](docs/hardware.md#sunrex-usb-experimental) has the protocol.
 
 ## Releasing
 

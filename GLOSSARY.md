@@ -23,7 +23,7 @@ _Avoid_: power mode, performance mode, fan profile
 ## Keyboard lighting
 
 **Lighting Backend**:
-The mechanism that drives a keyboard's RGB. There are two: **Four-Zone** (via Linuwu-Sense) and **USB HID** (talking to the keyboard controller directly).
+The mechanism that drives a keyboard's RGB. There are three: **Four-Zone** (via Linuwu-Sense), **USB HID** (talking to the Chicony `04f2:0117` controller directly) and **Sunrex USB** (HID feature reports to the Jing-Mold `05af:666a` through hidraw). A backend nobody has confirmed on real hardware is marked experimental wherever the user sees it; Sunrex USB is.
 _Avoid_: RGB driver, keyboard mode
 
 **Lighting Effect**:

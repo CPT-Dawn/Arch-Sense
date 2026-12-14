@@ -26,7 +26,7 @@ One AUR package, no sudo, and only the controls your laptop actually has.
 
 - **Only real controls.** It detects your laptop's Sense Interface and hides every control it lacks, so nothing on screen is a decoy.
 - **No sudo, no setup.** The package ships a group and udev rules that grant write access to exactly the files it drives, and nothing else.
-- **Two keyboard backends.** Four-zone RGB through Linuwu-Sense, plus the PH16-71's USB keyboard driven directly, with 13 effects.
+- **Three keyboard backends.** Four-zone RGB through Linuwu-Sense, the PH16-71's USB keyboard driven directly with 13 effects, and an experimental backend for the PH16-72's keyboard.
 - **A Doctor that names the fix.** `arch-sense doctor` checks the module, DKMS, Secure Boot, `acer_wmi`, permissions and lighting, and prints the command for anything broken.
 - **Try it without the laptop.** `arch-sense --demo` runs the full app on a simulated PH16-71 and touches nothing. It's what the GIF shows.
 
@@ -78,7 +78,7 @@ Press <kbd>?</kbd> for every key. To keep your lighting across reboots, run `sud
 
 Bug reports, keyboard captures and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the checks to run and how the demo is recorded.
 
-Arch-Sense stands on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) by [@0x7375646F](https://github.com/0x7375646F), the kernel module that exposes the controls, and [ph16-71-rgb](https://github.com/Order52/ph16-71-rgb) by [@Order52](https://github.com/Order52), which documented the PH16-71 keyboard's protocol.
+Arch-Sense stands on [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) by [@0x7375646F](https://github.com/0x7375646F), the kernel module that exposes the controls, and [ph16-71-rgb](https://github.com/Order52/ph16-71-rgb) by [@Order52](https://github.com/Order52), which documented the PH16-71 keyboard's protocol. The PH16-72 keyboard's protocol comes from [predator-sense](https://github.com/cleyton1986/predator-sense) by [@cleyton1986](https://github.com/cleyton1986).
 
 ## License
 
