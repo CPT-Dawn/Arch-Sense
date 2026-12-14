@@ -2,6 +2,14 @@
 
 What changed in each release. The full notes for every version are on [GitHub Releases](https://github.com/CPT-Dawn/Arch-Sense/releases).
 
+## 2.1.0 (2026-12-14)
+
+An experimental Lighting Backend for the Predator PH16-72's keyboard; no config, CLI or file-location changes.
+
+- **Sunrex USB (experimental):** the Jing-Mold `05af:666a` keyboard is no longer "not supported". Arch-Sense drives it through its hidraw node with Off, Static, Breathing, Wave, Snake, Neon, Spot, Stars, Rainbow, Slash and Zoom, in one colour, with brightness, speed and a reversed direction. The protocol comes from a decompiled Acer driver and nobody has confirmed it on a real keyboard yet. The header, the Lighting section and the Doctor all say so and ask for a report on #3.
+- **Permissions:** the udev rule lets the `arch-sense` group write the keyboard's hidraw nodes but not read them, so group members can't read keystrokes. The package re-triggers hidraw on install, so no reboot is needed.
+- **Unsupported keyboards:** the Jing-Mold per-key keyboards (`05af:766a` to `766e`) now get the "not supported yet" panel.
+
 ## 2.0.3 (2026-11-18)
 
 One Doctor fix; no config, CLI or file-location changes.
