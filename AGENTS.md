@@ -19,7 +19,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - Lint: `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`
 - Packaging checks (both AUR packages): `packaging/check.sh` (add `--build` for makepkg)
 - Run safely: `cargo run --release -- --demo` (simulated laptop) and `target/release/arch-sense doctor` (read-only). Never run the plain TUI or `--apply` in automation: they write to real hardware.
-- Release: bump `version` in Cargo.toml, `cargo update -p arch-sense`, and `pkgver` in `packaging/aur/arch-sense/PKGBUILD`; add the release to `CHANGELOG.md`; commit `chore(release): …`; `git tag -s vX.Y.Z -m "Arch-Sense vX.Y.Z"`; push main and the tag; publish with `gh release create vX.Y.Z --notes-file …`. Publishing triggers `.github/workflows/release.yml`, which pushes the AUR package and commits the real tarball checksum back to main (so `git pull` afterwards).
+- Release: bump `version` in Cargo.toml, `cargo update -p arch-sense`, and `pkgver` in `packaging/aur/arch-sense/PKGBUILD`; add the release to `CHANGELOG.md`; commit `chore(release): …`; `git tag -s vX.Y.Z -m "Arch-Sense vX.Y.Z"`; push main and the tag; publish with `gh release create vX.Y.Z --notes-file …`. Publishing triggers `.github/workflows/release.yml`, which pushes the AUR package. Then record the checksum on main by hand: copy the `sha256sums` line from `curl -s 'https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=arch-sense'` into `packaging/aur/arch-sense/PKGBUILD`, check its first entry against `curl -sL https://github.com/CPT-Dawn/Arch-Sense/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum`, and commit `chore(aur): bump arch-sense PKGBUILD to X.Y.Z`.
 
 <!-- factory:begin: factory init writes this section; edit outside it -->
 ## Factory

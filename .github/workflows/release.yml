@@ -5,7 +5,10 @@ name: Release to AUR
 #   1. bump the checked-in PKGBUILD to the release tarball (pkgver + sha256)
 #   2. verify all checksums for real and regenerate .SRCINFO (makepkg --printsrcinfo)
 #   3. push PKGBUILD, .SRCINFO and the packaged files to the AUR as CPT_Dawn
-#   4. commit the bumped PKGBUILD back to the default branch
+#
+# It does not commit the bumped PKGBUILD back to main: main's ruleset requires CI
+# checks, and a personal repo's ruleset can't let GitHub Actions bypass them. The
+# release steps in AGENTS.md record the checksum on main by hand.
 #
 # Only arch-sense is published here. linuwu-sense-dkms-git is published by hand.
 #
@@ -32,7 +35,7 @@ on:
                 default: false
 
 permissions:
-    contents: write # only to commit the bumped PKGBUILD back to the default branch
+    contents: read
 
 concurrency:
     group: aur-release
@@ -103,22 +106,3 @@ jobs:
                   git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
                       commit -m "arch-sense: update to ${pkgver}"
                   git push origin HEAD:master
-
-            - name: Record the bumped PKGBUILD in the repository
-              if: env.PUBLISH == 'true'
-              env:
-                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-              run: |
-                  set -euo pipefail
-                  git config --global --add safe.directory "$PWD"
-                  git fetch origin "$DEFAULT_BRANCH"
-                  git checkout -B "$DEFAULT_BRANCH" "origin/$DEFAULT_BRANCH"
-                  cp /tmp/aur-payload/PKGBUILD packaging/aur/arch-sense/PKGBUILD
-                  git add packaging/aur/arch-sense/PKGBUILD
-                  if git diff --cached --quiet; then
-                      echo "Checked-in PKGBUILD already matches."
-                      exit 0
-                  fi
-                  git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
-                      commit -m "chore(aur): bump arch-sense PKGBUILD to ${TAG#v}"
-                  git push origin "HEAD:$DEFAULT_BRANCH"
