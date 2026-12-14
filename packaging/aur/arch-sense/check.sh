@@ -114,10 +114,14 @@ check "every allowlisted attribute is granted" \
 	<(granted chgrp | sed 's|^%S%p/||' | sort)
 check "device nodes only ever get GROUP=arch-sense" \
 	bash -c '! grep -o "GROUP=\"[^\"]*\"" "$1" | grep -vx "GROUP=\"arch-sense\""' _ "$rules"
-check "device nodes only ever get MODE=0664" \
-	bash -c '! grep -o "MODE=\"[^\"]*\"" "$1" | grep -vx "MODE=\"0664\""' _ "$rules"
+check "device nodes only ever get MODE=0664 (usbfs) or 0620 (hidraw)" \
+	bash -c '! grep -o "MODE=\"[^\"]*\"" "$1" | grep -vxE "MODE=\"(0664|0620)\""' _ "$rules"
+check "only usbfs nodes are group-readable (0664); hidraw nodes are write-only (0620)" \
+	bash -c '! grep -E "MODE=\"0664\"" "$1" | grep -v "SUBSYSTEM==\"usb\"" && ! grep -E "SUBSYSTEM==\"hidraw\"" "$1" | grep -v "MODE=\"0620\""' _ "$rules"
 check "the USB HID keyboard (04f2:0117) device node is group-writable" \
 	grep -qE 'ATTR\{idVendor\}=="04f2", ATTR\{idProduct\}=="0117",.*GROUP="arch-sense", MODE="0664"' "$rules"
+check "the Sunrex USB keyboard (05af:666a) hidraw nodes are group-writable, not readable" \
+	grep -qE '^SUBSYSTEM=="hidraw", ATTRS\{idVendor\}=="05af", ATTRS\{idProduct\}=="666a",.*GROUP="arch-sense", MODE="0620"' "$rules"
 check "no uaccess, OWNER or wildcard grants" \
 	bash -c '! grep -nE "uaccess|OWNER|RUN\+=\"[^\"]*[*?]" "$1"' _ "$rules"
 
@@ -148,6 +152,12 @@ for usb in /sys/bus/usb/devices/*; do
 	kb_out="$(udevadm test --action=add -D "$work" "$(readlink -f "$usb")" 2>&1)"
 	check "udev would make the USB HID keyboard node mode 0664 on this machine" \
 		grep -qE '71-arch-sense.rules:[0-9]+ MODE="0664"' <<<"$kb_out"
+done
+for hidraw in /sys/class/hidraw/*; do
+	grep -qix 'HID_ID=0003:000005AF:0000666A' "$hidraw/device/uevent" 2>/dev/null || continue
+	sunrex_out="$(udevadm test --action=add -D "$work" "$(readlink -f "$hidraw")" 2>&1)"
+	check "udev would make the Sunrex USB keyboard's ${hidraw##*/} mode 0620 on this machine" \
+		grep -qE '71-arch-sense.rules:[0-9]+ MODE="0620"' <<<"$sunrex_out"
 done
 
 echo "systemd"
@@ -188,6 +198,7 @@ check "post_install mentions opt-in Boot Restore" grep -qF 'systemctl enable arc
 check "post_install creates the group before udev uses it" grep -qF 'systemd-sysusers arch-sense.conf' <<<"$calls"
 check "post_install reloads udev rules" grep -qF 'udevadm control --reload' <<<"$calls"
 check "post_install re-triggers the hardware" grep -qF 'udevadm trigger' <<<"$calls"
+check "post_install re-triggers hidraw for the Sunrex USB keyboard" grep -qF 'udevadm trigger --action=change --subsystem-match=hidraw' <<<"$calls"
 check "post_install never enables or starts a unit" bash -c '! grep -E "systemctl .*(enable|start)" <<<"$1"' _ "$calls"
 : >"$work/calls"
 # v1's post_upgrade enabled Boot Restore for everyone; v2 makes it opt-in, so
