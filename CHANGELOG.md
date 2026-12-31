@@ -2,6 +2,12 @@
 
 What changed in each release. The full notes for every version are on [GitHub Releases](https://github.com/CPT-Dawn/Arch-Sense/releases).
 
+## 2.1.2 (2026-12-31)
+
+Static colours on four-zone keyboards now always reach every zone; no config, CLI or file-location changes.
+
+- **Four-Zone lighting:** when all four zones had the same static colour, some keyboards (reported on the Nitro AN515-45) kept the old colour of the last zone you changed. Arch-Sense now sets each zone's colour every time, also when you pick one colour for all zones. Thanks to Reynardd for the report and for finding the line (#43).
+
 ## 2.1.1 (2026-12-14)
 
 A test fix so the AUR package builds again; the app itself is unchanged.
