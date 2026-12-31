@@ -12,7 +12,9 @@
 //! as 0, except the direction of Wave and Shifting, which the driver rejects
 //! unless it is 1 or 2. Per-zone colours exist only for a static colour: they go
 //! through `per_zone_mode`, and writing `four_zone_mode` afterwards switches the
-//! keyboard back to an effect.
+//! keyboard back to an effect. A static colour always goes through
+//! `per_zone_mode`, even when all four zones match: on some models (AN515-45) a
+//! static `four_zone_mode` write leaves the zone colours as they were (#43).
 
 use std::fs;
 use std::io::ErrorKind;
@@ -77,10 +79,9 @@ pub(super) fn write(lighting: &Lighting, machine: &MachineRoot) -> Result<()> {
     })
 }
 
-/// The `per_zone_mode` line, when the zones differ and the effect can show it.
+/// The `per_zone_mode` line, when the effect shows a colour per zone.
 fn per_zone_line(lighting: &Lighting) -> Option<String> {
-    let first = lighting.colours.first()?;
-    if !lighting.effect.uses.zones || lighting.colours.iter().all(|c| c == first) {
+    if !lighting.effect.uses.zones {
         return None;
     }
     let zones: Vec<String> = lighting

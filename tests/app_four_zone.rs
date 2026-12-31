@@ -130,7 +130,7 @@ fn zones_that_differ_show_mixed_under_all_and_their_own_colour_otherwise() {
 }
 
 #[test]
-fn a_colour_under_all_paints_every_zone_with_one_four_zone_mode_write() {
+fn a_colour_under_all_paints_every_zone() {
     let mut lit = start();
     select(&mut lit.app, "Zone");
     lit.app.press(KeyCode::Right);
@@ -143,11 +143,7 @@ fn a_colour_under_all_paints_every_zone_with_one_four_zone_mode_write() {
     lit.app.press(KeyCode::Right); // swatch stepping starts from the first colour
 
     assert!(lit.app.row("Colour").unwrap().contains("Red"));
-    lit.app.advance(SETTLED);
-    let fake = &lit.fake;
-    lit.app.wait_until("four_zone_mode written", |_| {
-        attribute(fake, "four_zone_mode") == "0,0,30,0,255,70,70\n"
-    });
+    lit.wait_for_per_zone("ff4646,ff4646,ff4646,ff4646,30\n");
 }
 
 #[test]
