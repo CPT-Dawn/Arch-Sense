@@ -43,7 +43,6 @@ fn applied(lighting: &Lighting) -> (String, String) {
 fn every_effect_writes_its_four_zone_mode_string() {
     // mode,speed,brightness,direction,red,green,blue
     let cases = [
-        ("Static", "0,0,80,0,18,52,86\n"),
         ("Breathing", "1,0,80,0,18,52,86\n"),
         ("Neon", "2,9,80,0,0,0,0\n"),
         ("Wave", "3,9,80,1,0,0,0\n"),
@@ -57,6 +56,14 @@ fn every_effect_writes_its_four_zone_mode_string() {
         assert_eq!(mode, expected, "{effect}");
         assert_eq!(per_zone, UNTOUCHED_PER_ZONE, "{effect}");
     }
+}
+
+#[test]
+fn static_zones_in_one_colour_still_write_per_zone_mode() {
+    let (mode, per_zone) = applied(&lighting("Static"));
+
+    assert_eq!(per_zone, "123456,123456,123456,123456,80\n");
+    assert_eq!(mode, UNTOUCHED_MODE);
 }
 
 #[test]
