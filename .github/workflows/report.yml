@@ -1,0 +1,47 @@
+# Opens an issue assigned to the owner when a workflow failed on main's
+# latest commit, and closes it once they pass, so a red daily run is noticed.
+name: Daily report
+
+on:
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  report:
+    name: Daily report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          TITLE: A daily check is failing on main
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          latest=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$head&status=completed&per_page=100" --jq '
+            [.workflow_runs[] | select(.head_branch == "main" and .event != "pull_request" and .name != "Daily report" and .name != "Keepalive")]
+            | group_by(.workflow_id) | map(max_by(.run_started_at))[]
+            | [.conclusion, "- [\(.name)](\(.html_url))"] | @tsv')
+          failing=$(awk -F'\t' '$1 == "failure" || $1 == "timed_out" || $1 == "startup_failure" { print $2 }' <<< "$latest")
+          passed=$(awk -F'\t' '$1 == "success"' <<< "$latest")
+          issue=$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ -n "$failing" ]; then
+            body=$(printf 'The latest run of these failed on `main`:\n\n%s\n\nThis closes itself once they pass.' "$failing")
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body "$body"
+            else
+              gh issue create --title "$TITLE" --body "$body" --assignee "$OWNER"
+            fi
+          elif [ -n "$issue" ] && [ -n "$passed" ]; then
+            gh issue close "$issue" --comment "Passing again."
+          fi
