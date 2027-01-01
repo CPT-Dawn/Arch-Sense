@@ -38,8 +38,7 @@ prepared_section() { # VERSION UNRELEASED UPDATES
     cat "$2"
   else
     echo "A maintenance release; no config, CLI or file-location changes."
-    echo
-    echo "- **Dependencies:** updated $(cat "$3")."
+    if [ -s "$3" ]; then printf '\n- **Dependencies:** updated %s.\n' "$(cat "$3")"; fi
   fi
 }
 

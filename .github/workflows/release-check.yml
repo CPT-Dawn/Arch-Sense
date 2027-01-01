@@ -7,11 +7,7 @@ on:
   pull_request:
     paths:
       - ".github/scripts/**"
-      - ".github/workflows/release-check.yml"
-      - ".github/workflows/security-release.yml"
-      - ".github/workflows/release-pr.yml"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/release.yml"
+      - ".github/workflows/**" # the scripts' tests read them
       - "packaging/**"
   workflow_dispatch:
 

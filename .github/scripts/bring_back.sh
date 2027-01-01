@@ -54,7 +54,8 @@ start release-pr.yml
 # so is a fix that only all of main has. Only after a merge: a run that changed
 # nothing would start the next one without end.
 if [ "$merged" = true ]; then
-  if ! is_tagged "$(version_in .)" || grep -q '^Stays open: ' <<< "$(git for-each-ref --format='%(contents)' "refs/tags/$tag")"; then
+  message=$(tag_message "$tag")
+  if ! is_tagged "$(version_in .)" || grep -q '^Stays open: ' <<< "$message"; then
     start security-release.yml
   fi
 fi
