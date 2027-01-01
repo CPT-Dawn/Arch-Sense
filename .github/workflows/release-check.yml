@@ -1,0 +1,102 @@
+# Rehearses a release whenever its machinery changes: the scripts' tests, a
+# plan against the real last release, and every build and install step of
+# release.yml on this commit. Publishes nothing.
+name: Release check
+
+on:
+  pull_request:
+    paths:
+      - ".github/scripts/**"
+      - ".github/workflows/release-check.yml"
+      - ".github/workflows/security-release.yml"
+      - ".github/workflows/release-pr.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Release scripts
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli jq rust cargo-deny git-cliff shellcheck
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Lint
+        run: |
+          git config --global --add safe.directory '*'
+          cd .github/scripts
+          shellcheck -x release_lib.sh security_release.sh release_pr.sh release_issues.sh bring_back.sh check_branch.sh start_installed.sh test_release_scripts.sh test_release_config.sh test_ask_first.sh bump-pkgbuild.sh prepare-aur-release.sh test_bump_pkgbuild.sh linuwu_payload.sh test_linuwu_payload.sh pin_linuwu.sh test_pin_linuwu.sh release_tarball.sh test_release_tarball.sh
+
+      - name: Test
+        run: .github/scripts/test_release_scripts.sh
+
+      # The tests above have a config of their own.
+      - name: Test this repository's own config
+        run: .github/scripts/test_release_config.sh
+
+      - name: Test the source tarball's script
+        run: .github/scripts/test_release_tarball.sh
+
+      - name: Plan against the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export OUT=/tmp/plan
+          mkdir "$OUT"
+          NOW=true .github/scripts/security_release.sh plan | tee "$OUT/plan"
+          if [ -f "$OUT/notes.md" ]; then cat "$OUT/notes.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          # The plan may be a security release, so this looks at an ordinary one.
+          mkdir /tmp/pr
+          OUT=/tmp/pr .github/scripts/release_pr.sh | tee /tmp/pr/out
+          if grep -qx 'ready=true' /tmp/pr/out; then
+            source .github/scripts/release_lib.sh
+            section=$(changelog_section CHANGELOG.md "$(sed -n 's/^version=//p' /tmp/pr/out)" | sed 1d | trimmed)
+            [ -n "$section" ] || die "prepared_section in release_config.sh writes no changelog section, so no ordinary release would go out"
+            git checkout --quiet "$GITHUB_SHA"
+          fi
+          # Exercises this repository's own changelog and version files.
+          good=$(git tag --list 'v*' --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sed -n 2p)
+          .github/scripts/security_release.sh undo "$good" | tee "$OUT/undo"
+          git show "$(sed -n 's/^sha=//p' "$OUT/undo")"
+
+      - name: Read the version
+        id: version
+        run: |
+          source .github/scripts/release_lib.sh
+          echo "tag=v$(version_in .)" >> "$GITHUB_OUTPUT"
+
+  rehearse:
+    name: Rehearse
+    needs: scripts
+    # The called workflow names what a real release may write. A dry run skips
+    # every job that would.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.scripts.outputs.tag }}
+      ref: ${{ github.sha }}
+      dry_run: true

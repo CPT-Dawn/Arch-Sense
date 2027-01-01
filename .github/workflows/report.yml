@@ -1,5 +1,7 @@
 # Opens an issue assigned to the owner when a workflow failed on main's
 # latest commit, and closes it once they pass, so a red daily run is noticed.
+# A run that waits for the owner's approval, or that the owner rejected, hasn't
+# failed.
 name: Daily report
 
 on:
@@ -28,11 +30,17 @@ jobs:
         run: |
           set -euo pipefail
           head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          latest=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$head&status=completed&per_page=100" --jq '
-            [.workflow_runs[] | select(.head_branch == "main" and .event != "pull_request" and .name != "Daily report" and .name != "Keepalive")]
+          latest=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$head&per_page=100" --jq '
+            [.workflow_runs[] | select((.status == "completed" or .status == "waiting") and .head_branch == "main" and .event != "pull_request" and .name != "Daily report" and .name != "Keepalive")]
             | group_by(.workflow_id) | map(max_by(.run_started_at))[]
-            | [.conclusion, "- [\(.name)](\(.html_url))"] | @tsv')
-          failing=$(awk -F'\t' '$1 == "failure" || $1 == "timed_out" || $1 == "startup_failure" { print $2 }' <<< "$latest")
+            | [.conclusion // .status, "- [\(.name)](\(.html_url))", .id] | @tsv')
+          failing=
+          while IFS=$'\t' read -r conclusion line id; do
+            case $conclusion in failure | timed_out | startup_failure) ;; *) continue ;; esac
+            rejected=$(gh api "repos/$GH_REPO/actions/runs/$id/approvals" --jq 'any(.[]; .state == "rejected")')
+            [ "$rejected" = true ] || failing+="$line"$'\n'
+          done <<< "$latest"
+          failing=${failing%$'\n'}
           passed=$(awk -F'\t' '$1 == "success"' <<< "$latest")
           issue=$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
           if [ -n "$failing" ]; then

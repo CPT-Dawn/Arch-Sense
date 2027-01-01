@@ -10,12 +10,23 @@ on:
     schedule:
         - cron: "47 6 * * *"
     workflow_dispatch:
+    # Called on a release commit before it ships (security-release.yml).
+    workflow_call:
+        inputs:
+            ref:
+                type: string
+                required: true
+            lint:
+                description: Format and Clippy too, for a release of everything on main
+                type: boolean
+                default: false
 
 permissions:
     contents: read
 
 concurrency:
-    group: check-${{ github.ref }}
+    # A release's checks and main's own must not cancel each other.
+    group: check-${{ inputs.ref || github.ref }}
     cancel-in-progress: true
 
 env:
@@ -29,6 +40,7 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                ref: ${{ inputs.ref }}
                 persist-credentials: false
             - name: Install system libraries
               run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev pkg-config
@@ -37,8 +49,11 @@ jobs:
                   toolchain: stable
                   components: rustfmt, clippy
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-            - run: cargo fmt --check
-            - run: cargo clippy --all-targets --locked -- -D warnings
+            # Lints judge new code, not a release that passed them when it was written.
+            - if: ${{ !inputs.ref || inputs.lint }}
+              run: cargo fmt --check
+            - if: ${{ !inputs.ref || inputs.lint }}
+              run: cargo clippy --all-targets --locked -- -D warnings
             - run: cargo test --locked
 
     packaging:
@@ -49,13 +64,14 @@ jobs:
         steps:
             - name: Install tooling
               run: |
-                  pacman -Syu --noconfirm --needed git cargo namcap dkms libusb systemd
+                  pacman -Syu --noconfirm --needed git cargo jq namcap dkms libusb systemd
                   # makepkg refuses to run as root.
                   useradd -m builder
                   # systemd-analyze verify wants to write here, even with --root.
                   install -d -o builder -g builder /run/systemd
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
+                  ref: ${{ inputs.ref }}
                   fetch-depth: 0
                   persist-credentials: false
             - name: Hand the checkout to the build user
@@ -64,5 +80,14 @@ jobs:
                   runuser -u builder -- git config --global --add safe.directory "$PWD"
             - name: Script tests (version and checksum bump)
               run: runuser -u builder -- env HOME=/home/builder .github/scripts/test_bump_pkgbuild.sh
+            # On every change, since any of them can add code that reaches the hardware.
+            - name: Which changes wait for the owner
+              if: ${{ !inputs.ref }}
+              run: runuser -u builder -- env HOME=/home/builder .github/scripts/test_ask_first.sh
             - name: Package checks, both packages (build, test, namcap)
+              if: ${{ !inputs.ref }}
               run: runuser -u builder -- env HOME=/home/builder packaging/check.sh --build
+            # linuwu-sense-dkms-git isn't part of a release: aur-linuwu.yml publishes it.
+            - name: Package checks, the released package (build, test, namcap)
+              if: ${{ inputs.ref }}
+              run: runuser -u builder -- env HOME=/home/builder packaging/aur/arch-sense/check.sh --build

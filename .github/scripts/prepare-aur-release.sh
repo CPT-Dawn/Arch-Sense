@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Build the arch-sense AUR payload for a release. Must not run as root (makepkg).
 #
-#   prepare-aur-release.sh <tag> <out-dir> [tarball]
+#   prepare-aur-release.sh <tag> <tarball> <out-dir> [checkout]
 #
-# Downloads the tag's GitHub source tarball (or uses [tarball], for tests), bumps
-# the checked-in PKGBUILD to it, verifies every checksum for real, and writes the
-# files the AUR repo needs plus a fresh .SRCINFO into <out-dir>. Publishes nothing.
+# Points the PKGBUILD in [checkout] (default: this one) at <tarball>, the file
+# release.yml attaches to the GitHub release, verifies every checksum for real, and
+# writes the files the AUR repo needs plus a fresh .SRCINFO into <out-dir>.
+# Downloads and publishes nothing.
 set -euo pipefail
 
-(($# >= 2)) || { echo "usage: ${0##*/} <tag> <out-dir> [tarball]" >&2; exit 2; }
+(($# >= 3)) || { echo "usage: ${0##*/} <tag> <tarball> <out-dir> [checkout]" >&2; exit 2; }
 tag=$1
-out=$2
-tarball=${3:-}
+tarball=$2
+out=$3
 
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=${4:-$here/../..}
 src="$repo/packaging/aur/arch-sense"
 version=${tag#v}
 [[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "tag does not look like vX.Y.Z: $tag" >&2; exit 1; }
+[[ -f $tarball ]] || { echo "no such tarball: $tarball" >&2; exit 1; }
 
 cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -n1)
 [[ $cargo_version == "$version" ]] ||
@@ -28,14 +31,8 @@ mkdir -p "$out"
 # Everything makepkg needs, but not the dev-only check script.
 find "$src" -maxdepth 1 -type f ! -name check.sh ! -name .gitignore -exec cp {} "$out/" \;
 
-if [[ -z $tarball ]]; then
-  tarball="$work/release.tar.gz"
-  curl --fail --silent --show-error --location --retry 5 --retry-delay 5 \
-    -o "$tarball" "https://github.com/CPT-Dawn/Arch-Sense/archive/refs/tags/$tag.tar.gz"
-fi
 sha=$(sha256sum "$tarball" | cut -d' ' -f1)
-
-"$repo/.github/scripts/bump-pkgbuild.sh" "$version" "$sha" "$out/PKGBUILD"
+"$here/bump-pkgbuild.sh" "$version" "$sha" "$out/PKGBUILD"
 
 # Verify all checksums (tarball and packaged files) against the real sources.
 mkdir -p "$work/srcdest"
@@ -43,4 +40,5 @@ cp "$tarball" "$work/srcdest/arch-sense-$version.tar.gz"
 (cd "$out" && SRCDEST="$work/srcdest" BUILDDIR="$work/build" makepkg --verifysource --nodeps --force)
 (cd "$out" && makepkg --printsrcinfo >.SRCINFO)
 grep -qx $'\tpkgver = '"$version" "$out/.SRCINFO" || { echo ".SRCINFO has the wrong pkgver" >&2; exit 1; }
+if grep -qx $'\tsha256sums = SKIP' "$out/.SRCINFO"; then echo "the payload doesn't check the tarball" >&2; exit 1; fi
 echo "AUR payload for arch-sense $version is in $out (tarball sha256 $sha)"
