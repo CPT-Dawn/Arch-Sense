@@ -9,7 +9,9 @@
 #            before still holds, false when there is nothing to release, wait
 #            while another release is on its way: leave everything as it is
 #   version  the version it prepared
-#   major    true when that version waits for the owner, unknown on wait
+#   major    true when that is a major version, which waits for the owner,
+#            unknown on wait
+#   asks     why another version waits for the owner all the same (ask_first)
 set -euo pipefail
 # shellcheck source=release_lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/release_lib.sh"
@@ -28,7 +30,9 @@ ships_something_new "$base" || nothing "nothing that ships has changed since $ba
 new=$(next_version "$base")
 major=false
 if is_major "$new" "$base"; then major=true; fi
-printf 'version=%s\nmajor=%s\n' "$new" "$major"
+asks "$base"
+[ "$ASKS_FAILED" = false ] || die "ask_first in release_config.sh failed"
+printf 'version=%s\nmajor=%s\nasks=%s\n' "$new" "$major" "$ASKS"
 
 if [ "$(git rev-parse --quiet --verify 'refs/remotes/origin/release-next^' || true)" = "$(git rev-parse HEAD)" ]; then
   { echo "release-next is up to date" >&2; echo "ready=current"; exit 0; }
@@ -38,8 +42,9 @@ prepare_release . "$new" "$base"
 
 release_subject "$new" > "$OUT/title"
 {
-  if [ "$major" = true ]; then
-    echo "**$new is a major version, so it waits for you.** Merging this is your yes: it then releases itself, once it has passed the tests and installed on a clean Arch system."
+  if [ "$major" = true ] || [ -n "$ASKS" ]; then
+    if [ "$major" = true ]; then why="is a major version${ASKS:+ ($ASKS)}"; else why="needs your yes ($ASKS)"; fi
+    echo "**$new $why, so it waits for you.** Merging this is your yes: it then releases itself, once it has passed the tests and installed on a clean Arch system."
   else
     echo "Everything that ships and has changed since $base. It releases itself in the daily run of $(date -u -d "@$(due "$base")" +%F), a week after $base, and nothing is needed from you. To release it today, merge this."
   fi

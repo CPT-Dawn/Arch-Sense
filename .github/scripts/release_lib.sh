@@ -4,14 +4,22 @@
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# What most repositories have. release_config.sh sets the ones that differ.
+# What most repositories have. release_config.sh sets the ones that differ, and
+# always AUR_PACKAGES: a forgotten one would pass for "no package to update".
 MANIFEST=Cargo.toml   # has the version, and its Cargo.lock is beside it
 OTHER_CRATES=()       # the Cargo.toml of crates that ship with a Cargo.lock of their own
 OTHER_TARGET=""       # the platform those are built for
-AUR_PACKAGES=()
+# The workflows whose checks main requires.
+# shellcheck disable=SC2034 # bring_back.sh reads it
+REQUIRED_WORKFLOWS=(ci.yml deny.yml)
 # Writes the version wherever else it is kept.
 # shellcheck disable=SC2329 # release_config.sh may replace it
 also_version() { :; } # DIR NEW
+# Prints why a release has to wait for the owner's yes although it isn't a major
+# version, and nothing when it hasn't. BASE is the last release, HEAD is main.
+# It has to succeed either way: a failure holds the release.
+# shellcheck disable=SC2329 # release_config.sh may replace it
+ask_first() { :; } # BASE
 # shellcheck source=release_config.sh
 source "$here/release_config.sh"
 # shellcheck disable=SC2034 # security_release.sh reads it
@@ -28,6 +36,9 @@ shopt -s inherit_errexit
 REPO=${GITHUB_REPOSITORY:-CPT-Dawn/$APP}
 
 die() { echo "::error::$*" >&2; exit 1; }
+
+declare -p AUR_PACKAGES > /dev/null 2>&1 ||
+  die "release_config.sh doesn't set AUR_PACKAGES. Name the AUR packages a release updates, or write AUR_PACKAGES=()."
 
 # The newest vX.Y.Z tag. Pre-releases don't count.
 latest_tag() {
@@ -117,6 +128,21 @@ next_version() { # BASE
 
 # Whether NEW needs the owner's yes, coming from BASE.
 is_major() { [ "${1%%.*}" != "$(cut -d. -f1 <<< "${2#v}")" ]; } # NEW BASE
+
+# Sets ASKS to what ask_first says about the changes from BASE to HEAD, on one
+# line, and ASKS_FAILED to true when it fails. Call it on a line of its own: after
+# "if" or "||", bash would ignore a failure halfway through ask_first.
+# shellcheck disable=SC2034 # the scripts that source this read both
+asks() { # BASE
+  local status
+  set +e
+  ASKS=$(set -e; ask_first "$1")
+  status=$?
+  set -e
+  ASKS_FAILED=false
+  if [ "$status" != 0 ]; then ASKS_FAILED=true; fi
+  ASKS=$(awk 'NF { gsub(/[[:cntrl:]]/, " "); printf "%s%s", sep, $0; sep = ", " }' <<< "$ASKS")
+}
 
 # A release version, not 1.1.0-rc.1.
 is_plain() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }

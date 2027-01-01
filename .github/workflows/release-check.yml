@@ -46,7 +46,7 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           cd .github/scripts
-          shellcheck -x release_lib.sh security_release.sh release_pr.sh release_issues.sh bring_back.sh check_branch.sh start_installed.sh test_release_scripts.sh test_release_config.sh bump-pkgbuild.sh prepare-aur-release.sh test_bump_pkgbuild.sh linuwu_payload.sh test_linuwu_payload.sh
+          shellcheck -x release_lib.sh security_release.sh release_pr.sh release_issues.sh bring_back.sh check_branch.sh start_installed.sh test_release_scripts.sh test_release_config.sh test_ask_first.sh bump-pkgbuild.sh prepare-aur-release.sh test_bump_pkgbuild.sh linuwu_payload.sh test_linuwu_payload.sh
 
       - name: Test
         run: .github/scripts/test_release_scripts.sh
@@ -63,6 +63,15 @@ jobs:
           mkdir "$OUT"
           NOW=true .github/scripts/security_release.sh plan | tee "$OUT/plan"
           if [ -f "$OUT/notes.md" ]; then cat "$OUT/notes.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          # The plan may be a security release, so this looks at an ordinary one.
+          mkdir /tmp/pr
+          OUT=/tmp/pr .github/scripts/release_pr.sh | tee /tmp/pr/out
+          if grep -qx 'ready=true' /tmp/pr/out; then
+            source .github/scripts/release_lib.sh
+            section=$(changelog_section CHANGELOG.md "$(sed -n 's/^version=//p' /tmp/pr/out)" | sed 1d | trimmed)
+            [ -n "$section" ] || die "prepared_section in release_config.sh writes no changelog section, so no ordinary release would go out"
+            git checkout --quiet "$GITHUB_SHA"
+          fi
           # Exercises this repository's own changelog and version files.
           good=$(git tag --list 'v*' --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sed -n 2p)
           .github/scripts/security_release.sh undo "$good" | tee "$OUT/undo"

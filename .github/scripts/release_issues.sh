@@ -5,10 +5,11 @@
 #                              PLAN, ACTION, KIND, REASON, BASE, VERSION, TAG,
 #                              RELEASE (the job's result), MERGE_BACK, RUN_URL
 #                              and UNDO, the version it was asked to undo to
-#   release_issues.sh ask      after a run of release-pr.yml: a major version
-#                              waits for the owner. Takes MAJOR (true, false or
-#                              unknown), VERSION, CHECKS (the result of its
-#                              checks) and RUN_URL
+#   release_issues.sh ask      after a run of release-pr.yml: a major version,
+#                              or one that ask_first has a reason for, waits for
+#                              the owner. Takes MAJOR (true, false or unknown),
+#                              ASKS (that reason), VERSION, CHECKS (the result
+#                              of its checks) and RUN_URL
 set -euo pipefail
 # shellcheck source=release_lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/release_lib.sh"
@@ -110,12 +111,17 @@ If it turns out to be bad, \`gh workflow run security-release.yml -f undo=OLDER_
 }
 
 ask() {
-  local title="A major version needs your yes" pr checks=""
-  case "$MAJOR" in
-    true) ;;
-    unknown) return ;; # another release is on its way
-    *) settle "$title" "No major version is waiting any more."; return ;;
-  esac
+  local major="A major version needs your yes" change="A change needs your yes" title why pr checks=""
+  # shellcheck disable=SC2153 # MAJOR comes from the workflow
+  if [ "$MAJOR" = unknown ]; then return; fi # another release is on its way
+  if [ "$MAJOR" = true ]; then
+    title=$major why="has a breaking change${ASKS:+ and needs your yes for more ($ASKS)}"
+  else
+    settle "$major" "No major version is waiting any more."
+    title=$change why="needs your yes: $ASKS"
+  fi
+  if [ "$MAJOR" = true ] || [ -z "$ASKS" ]; then settle "$change" "No such change is waiting any more on its own."; fi
+  if [ "$MAJOR" != true ] && [ -z "$ASKS" ]; then return; fi
   pr=$(own_pr release-next url)
   [ -n "$pr" ] || die "release-next has no open pull request to ask about"
   # shellcheck disable=SC2153 # CHECKS comes from the workflow
@@ -124,7 +130,7 @@ ask() {
 
 **Wait with that:** its checks [failed]($RUN_URL). This note goes away once they pass."
   fi
-  tell "$title" "$APP $VERSION has a breaking change, so it doesn't release itself.
+  tell "$title" "$APP $VERSION $why. So it doesn't release itself.
 
 **To release it, open $pr and tap Merge.** Nothing else is needed: it is then tested, installed on a clean Arch system and published by itself. A failure opens an issue.$checks
 

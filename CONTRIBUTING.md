@@ -72,7 +72,7 @@ Releases go out by themselves. [`security-release.yml`](.github/workflows/securi
 | The last release has a known vulnerability, and `main` has the fix | The same day | The last release with only the vulnerable crates updated |
 | The last release is tagged, but GitHub or the AUR doesn't have it | In the next run | The same commit again |
 | `main` has a version that isn't tagged | At once. The owner merged the release pull request | `main` as it is |
-| Something else that ships has changed | Once the last release is a week old | All of `main` |
+| Something else that ships has changed | Once the last release is a week old, unless it [waits for the owner](#changes-to-the-hardware-code-wait) | All of `main` |
 
 Ordinary changes wait for a week so that AUR users get one update with all of them instead of one per merge. Changes to CI, docs and dev-dependencies never cause a release. `UNSHIPPED` in [`release_config.sh`](.github/scripts/release_config.sh) lists those paths.
 
@@ -99,13 +99,19 @@ It can't show any of these:
 - Boot Restore works at boot.
 - The app behaves on a laptop where the hardware answers differently than the fake trees do.
 
-So a change to what is written to the hardware reaches users without anybody having seen it on a laptop, unless someone tries it before the merge. Say in the pull request whether you did.
+### Changes to the hardware code wait
+
+Because of that, a release that changes what controls the hardware, or what gives access to it, waits for the owner's yes. It keeps its number, patch or minor. An issue links the release pull request, and merging that is the yes.
+
+`ask_first` in [`release_config.sh`](.github/scripts/release_config.sh) decides. Everything that ships counts, new files too: fans, battery, Thermal Profile, lighting, Boot Restore, the udev rules, the systemd unit, the install script and the USB library. Only drawing code and texts (`HARMLESS`), other dependencies, docs and tests don't. [`test_ask_first.sh`](.github/scripts/test_ask_first.sh) runs on every pull request. It fails when a file on the `HARMLESS` list can reach the hardware, and when a new dependency isn't sorted yet.
+
+A security fix that only updates vulnerable crates never waits. Say in the pull request whether you tried a hardware change on a laptop.
 
 ### The release pull request
 
 [`release-pr.yml`](.github/workflows/release-pr.yml) keeps a pull request open that shows the next ordinary release. Nobody has to merge it. Merging it releases that version the same day. If a security release or an undo takes that version number first, the pull request is opened again with the next one.
 
-A major version goes out only that way. An issue assigned to the owner links the pull request, and merging it is the whole approval. Until then security fixes still go out, and everything else waits.
+A major version goes out only that way, and so does a change to the hardware code. An issue assigned to the owner links the pull request, and merging it is the whole approval. Until then security fixes still go out, and everything else waits.
 
 ### Security fixes
 

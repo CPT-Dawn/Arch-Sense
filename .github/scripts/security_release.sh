@@ -19,11 +19,13 @@
 #      its run died. The same commit goes through again.
 #   3. The last release isn't part of main yet. Only the merge is left to do.
 #   4. main has a version that isn't tagged: the owner merged the release pull
-#      request. main is released as it is.
+#      request. main is released as it is, unless ask_first has a reason that the
+#      pull request didn't show.
 #   5. Something that ships has changed, and the last release is a week old (or
-#      NOW is true). All of main is released, unless that is a major version:
-#      those wait for the owner to merge the release pull request. A fix for a
-#      vulnerability in one of OTHER_CRATES goes out like this too, the same day.
+#      NOW is true). All of main is released, unless that is a major version
+#      or ask_first in release_config.sh has a reason: those wait for the owner
+#      to merge the release pull request. A fix for a vulnerability in one of
+#      OTHER_CRATES goes out like this too, the same day.
 #
 # plan and undo work in a worktree and write to OUT: notes.md and tag.txt. They
 # print key=value lines for GITHUB_OUTPUT:
@@ -47,13 +49,14 @@ BASE_TREE="" # the last release, checked out
 FOUND=""     # its vulnerabilities, before anything in it is changed
 ELSEWHERE="" # those of its crates with a lockfile of their own (OTHER_CRATES)
 URGENT=""    # why a fix on main can't be released on its own
+FIXED=false  # whether main fixes one of ELSEWHERE, which takes all of main
 WHY=""       # why try_fix left a crate as it was
 
 say() { echo "$*" >&2; }
 finish() { # ACTION REASON
   local reason=$2
-  if [ "$1" = hold ] && [ -n "$FOUND" ]; then
-    reason="the last release has a known vulnerability ($(awk -F'\t' '{ print $3 " in " $1 " " $2 }' <<< "$FOUND" | listed)). $2"
+  if [ "$1" = hold ] && [ -n "$FOUND$ELSEWHERE" ]; then
+    reason="the last release has a known vulnerability ($(printf '%s\n' "$FOUND" "$ELSEWHERE" | awk -F'\t' 'NF { print $3 " in " $1 " " $2 }' | listed)). $2"
   fi
   say "$1: $reason"
   printf 'action=%s\nreason=%s\n' "$1" "$reason"
@@ -167,13 +170,14 @@ ordinary_notes() { # DIR NEW
 version_commit() { git log -1 --first-parent --format=%H -G'^version = ' -- "$MANIFEST"; }
 
 # Whether COMMIT is a release pull request that the owner merged. Only GitHub's
-# own record counts, not what a commit says.
+# own record counts, not what a commit says. Sets MERGED_HEAD to its last commit.
 owner_merged() { # COMMIT
-  local commit=$1 number by
+  local commit=$1 number by merged
   number=$(gh api "repos/$REPO/commits/$commit/pulls" --jq '[.[] | select(.merged_at != null and .head.ref == "release-next" and .head.repo.full_name == .base.repo.full_name)][0].number // empty') ||
     die "can't read which pull request $commit came from"
   [ -n "$number" ] || return 1
-  by=$(gh api "repos/$REPO/pulls/$number" --jq .merged_by.login) || die "can't read who merged #$number"
+  merged=$(gh api "repos/$REPO/pulls/$number" --jq '"\(.merged_by.login) \(.head.sha)"') || die "can't read who merged #$number"
+  read -r by MERGED_HEAD <<< "$merged"
   [ "$by" = "${REPO%%/*}" ]
 }
 
@@ -208,6 +212,25 @@ finish_release() { # BASE
   finish release "$base is tagged but never reached $missing"
 }
 
+# The same as asks, in plan: a rule that fails holds the release.
+must_ask() { # BASE
+  asks "$1"
+  [ "$ASKS_FAILED" = false ] || finish hold "ask_first in release_config.sh failed, so nobody knows whether this release needs the owner's yes. Fix it."
+}
+
+# Holds main's version NEW, which ask_first has a reason (ASKS) for, unless the
+# owner merged a release pull request that showed them all of it.
+check_yes() { # NEW COMMIT
+  local new=$1 seen by_hand="Release it by hand (CONTRIBUTING.md, Releases)."
+  owner_merged "$2" || finish hold "$new waits for the owner's yes ($ASKS), and it didn't reach main through a release pull request that the owner merged. $by_hand"
+  # The commit of main that the pull request was written for.
+  seen=$(gh api "repos/$REPO/commits/$MERGED_HEAD" --jq '.parents[0].sha') || die "can't read what the release pull request was written for"
+  git merge-base --is-ancestor "$seen" HEAD 2> /dev/null ||
+    finish hold "$new waits for the owner's yes ($ASKS), and its release pull request was changed by hand, so it may not have shown that. $by_hand"
+  must_ask "$seen"
+  [ -z "$ASKS" ] || finish hold "$new has changes that need the owner's yes ($ASKS), and they came after its release pull request was written. $by_hand"
+}
+
 # main has a version that isn't tagged yet: release that commit.
 release_main() { # BASE
   local base=$1 new needed commit
@@ -224,6 +247,8 @@ release_main() { # BASE
   elif is_major "$needed" "$base"; then
     finish hold "main is at $new, but it has a breaking change since $base. Give it a major version and release it by hand (CONTRIBUTING.md, Releases)."
   fi
+  must_ask "$base"
+  if [ -n "$ASKS" ]; then check_yes "$new" "$commit"; fi
   audit_main "$base"
   ordinary_notes . "$new"
   echo "kind=ordinary"
@@ -234,7 +259,7 @@ release_main() { # BASE
 # Releases all of main, when it is time. A fix that can't be released on its own
 # (URGENT) doesn't wait for the week to end.
 release_ordinary() { # BASE
-  local base=$1 new tree author left
+  local base=$1 new tree author left waits=""
   if [ -n "$URGENT" ]; then
     left=$(vulnerabilities . | cut -f1-3 | tr '\t' ' ' | paste -sd',')
     [ -z "$left" ] || finish hold "$URGENT main still has $left."
@@ -244,9 +269,17 @@ release_ordinary() { # BASE
   if undid_a_release "$base"; then
     finish hold "$base undid a release, so automatic releases are paused. $MERGE_IT to start them again with $new, once main no longer has what was bad."
   fi
+  must_ask "$base"
   if is_major "$new" "$base"; then
-    [ -z "$URGENT" ] || finish hold "$URGENT The fix is in $new, a major version. $MERGE_IT to release it."
-    finish none "$new is a major version and waits for the owner to merge the release pull request"
+    waits="is a major version"
+  elif [ -n "$ASKS" ]; then
+    waits="needs the owner's yes ($ASKS)"
+  fi
+  if [ -n "$waits" ]; then
+    if [ -n "$URGENT" ] || [ "$FIXED" = true ]; then
+      finish hold "${URGENT:+$URGENT }The fix is in $new, which $waits. $MERGE_IT to release it."
+    fi
+    finish none "$new $waits and waits for the owner to merge the release pull request"
   fi
   if [ -z "$URGENT" ] && [ "$NOW" != true ] && [ "$(date +%s)" -lt "$(due "$base")" ]; then
     finish none "$new waits until $base is a week old, on $(date -u -d "@$(due "$base")" +%F)"
@@ -295,7 +328,7 @@ plan() {
     if ! undid_a_release "$base"; then release_fix "$base"; fi
   fi
   ELSEWHERE=$(vulnerabilities_elsewhere "$BASE_TREE")
-  if fixed_elsewhere; then NOW=true; fi
+  if fixed_elsewhere; then FIXED=true NOW=true; fi
   finish_release "$base"
   if ! git merge-base --is-ancestor "$base" HEAD; then
     printf 'version=%s\ntag=%s\n' "${base#v}" "$base"

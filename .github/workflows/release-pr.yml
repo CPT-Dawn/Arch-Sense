@@ -2,7 +2,8 @@
 # dependency updates, fixes and features since the last release, with the
 # version and changelog done. security-release.yml releases the same by itself
 # once the last release is a week old. Merging the pull request releases it that
-# day. A major version goes out only that way, and an issue asks the owner for it
+# day. A major version goes out only that way, and so does one that ask_first in
+# release_config.sh has a reason for. An issue asks the owner for it
 # (CONTRIBUTING.md, "Releases").
 name: Release PR
 
@@ -28,7 +29,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      issues: write # ask the owner about a major version
+      issues: write # ask the owner for a yes
       actions: write # start the checks on the pull request
       statuses: write # and report them (check_branch.sh)
     defaults:
@@ -94,10 +95,11 @@ jobs:
 
       # Merging is the owner's yes: the push starts cargo-deny, and after it
       # security-release.yml, which finds the new version on main.
-      - name: Ask the owner about a major version
+      - name: Ask the owner about a version that waits for a yes
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
           MAJOR: ${{ steps.prepare.outputs.major }}
+          ASKS: ${{ steps.prepare.outputs.asks }}
           VERSION: ${{ steps.prepare.outputs.version }}
           CHECKS: ${{ steps.pr.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

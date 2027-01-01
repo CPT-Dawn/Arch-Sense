@@ -55,7 +55,7 @@ answer() { # COMMAND...: what ask_first says once COMMAND has changed the copy
   git commit --quiet --allow-empty --message change
   ask_first "$base"
 }
-asks() { # NAME COMMAND...: it asks, and names NAME
+waits() { # NAME COMMAND...: it asks, and names NAME
   local said name=$1
   said=$(answer "${@:2}")
   grep -qF -- "$name" <<< "$said" || { echo "it says '$said'"; return 1; }
@@ -73,6 +73,7 @@ bumped() { # CRATE
 }
 released() { prepare_release . 99.0.0 "$base"; }
 prefilled() { .github/scripts/bump-pkgbuild.sh 99.0.0 "$(printf 'a%.0s' {1..64})" packaging/aur/arch-sense/PKGBUILD; }
+# shellcheck disable=SC2016 # the PKGBUILD expands it
 repackaged() { sed -i 's/-Dm644 "$srcdir\/71-arch-sense.rules"/-Dm666 "$srcdir\/71-arch-sense.rules"/' packaging/aur/arch-sense/PKGBUILD; }
 
 OUT=$work/out
@@ -87,16 +88,16 @@ for file in src/hardware.rs src/capabilities.rs src/models.rs src/settings.rs sr
   src/lighting/saved.rs src/commands.rs src/cli.rs src/main.rs src/lib.rs src/machine.rs \
   packaging/aur/arch-sense/{71-arch-sense.rules,arch-sense.service,arch-sense.install,arch-sense.sysusers,arch-sense.tmpfiles}; do
   check "$file is still there" test -f "$file"
-  check "a change to $file asks" asks "$file" touched "$file"
+  check "a change to $file asks" waits "$file" touched "$file"
 done
-check "a new file in src asks" asks src/ec.rs touched src/ec.rs
-check "a new lighting backend asks" asks src/lighting/new.rs touched src/lighting/new.rs
-check "a new packaged file asks" asks arch-sense.timer touched packaging/aur/arch-sense/arch-sense.timer
-check "a build script asks" asks build.rs touched build.rs
-check "hardware code that moves to a harmless folder asks" asks src/keyboard.rs moved
-check "another USB library version asks" asks "the crate rusb" bumped rusb
-check "and the C library under it" asks "the crate libusb1-sys" bumped libusb1-sys
-check "a PKGBUILD that installs something differently asks" asks PKGBUILD repackaged
+check "a new file in src asks" waits src/ec.rs touched src/ec.rs
+check "a new lighting backend asks" waits src/lighting/new.rs touched src/lighting/new.rs
+check "a new packaged file asks" waits arch-sense.timer touched packaging/aur/arch-sense/arch-sense.timer
+check "a build script asks" waits build.rs touched build.rs
+check "hardware code that moves to a harmless folder asks" waits src/keyboard.rs moved
+check "another USB library version asks" waits "the crate rusb" bumped rusb
+check "and the C library under it" waits "the crate libusb1-sys" bumped libusb1-sys
+check "a PKGBUILD that installs something differently asks" waits PKGBUILD repackaged
 
 check "no change goes out by itself" goes_out true
 for file in src/ui/list.rs src/theme.rs README.md docs/usage.md tests/cli.rs .github/workflows/ci.yml packaging/aur/linuwu-sense-dkms-git/Kbuild; do

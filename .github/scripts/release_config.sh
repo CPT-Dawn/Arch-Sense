@@ -76,7 +76,7 @@ ask_first() { # BASE
       tr -d '\t' | sed -nE "s/^($crates)@.*/the crate \1/p"
   )
   [ -n "$changed" ] || return 0
-  echo "It changes code that controls the laptop's hardware, or the files that give it access ($(listed <<< "$changed")), and no check ran that on a laptop."
+  echo "it changes what controls the laptop's hardware or gives access to it, and no check has tried that on a laptop. Changed: $(listed <<< "$changed")"
 }
 
 # A PKGBUILD without what every release changes: the version, the tarball and its

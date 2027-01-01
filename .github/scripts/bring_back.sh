@@ -35,7 +35,7 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
       --body "$tag was released automatically from its own branch. This gives main its version number, changelog entry and tag. It merges itself once the checks pass."
     number=$(own_pr release-back number)
   fi
-  "$here/check_branch.sh" release-back ci.yml deny.yml
+  "$here/check_branch.sh" release-back "${REQUIRED_WORKFLOWS[@]}"
   # A merge commit, not a squash: the tag has to become part of main.
   gh pr merge "$number" --repo "$REPO" --auto --merge
   for _ in $(seq 30); do

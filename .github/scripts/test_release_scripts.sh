@@ -49,7 +49,8 @@ case "$1 $2" in
   api\ */commits/"${MERGED_COMMIT:-none}"/pulls) jq -n --arg ref "${MERGED_BRANCH:-release-next}" --arg from "${MERGED_FROM:-owner/scratch}" --argjson at "${MERGED_AT:-1}" \
     '[{number: 7, merged_at: $at, head: {ref: $ref, repo: {full_name: $from}}, base: {repo: {full_name: "owner/scratch"}}}]' | filter ;;
   api\ */commits/*/pulls) echo '[]' | filter ;;
-  api\ */pulls/7) jq -n --arg by "${MERGED_BY:-owner}" '{merged_by: {login: $by}}' | filter ;;
+  api\ */pulls/7) jq -n --arg by "${MERGED_BY:-owner}" --arg sha "${MERGED_HEAD:-$(git rev-parse release-next)}" '{merged_by: {login: $by}, head: {sha: $sha}}' | filter ;;
+  api\ */commits/*) jq -n --arg sha "$(git rev-parse "${2##*/}^")" '{parents: [{sha: $sha}]}' | filter ;;
   "issue "* | "workflow run") echo "$*" >> "$WROTE" ;;
   *) echo "unexpected: gh $*" >&2; exit 1 ;;
 esac
@@ -69,12 +70,15 @@ export GITHUB_REPOSITORY=owner/scratch
 
 # Flags every BAD_CRATE (itoa) up to patch version BAD_PATCH in the lockfile next
 # to the manifest, and as another advisory those from BAD_FROM on. OPEN_CRATE has
-# a third one in every version that starts with OPEN_IN.
+# a third one in every version that starts with OPEN_IN. BAD_LICENSE is the
+# exit code for the licenses, of a manifest that has BAD_LICENSE_IN in its name.
+# What was asked goes to AUDITS.
 cat > "$work/bin/cargo-deny" <<'STUB'
 #!/usr/bin/env bash
 args=$*
 while [ $# -gt 0 ]; do [ "$1" = --manifest-path ] && manifest=$2; shift; done
-case " $args " in *" bans "*) exit "${BAD_LICENSE:-0}" ;; esac
+echo "$args" >> "${AUDITS:-/dev/null}"
+case " $args " in *" bans "*) case "$manifest" in *"${BAD_LICENSE_IN:-}"*) exit "${BAD_LICENSE:-0}" ;; *) exit 0 ;; esac ;; esac
 [ "${BREAK_AUDIT:-}" ] && { echo '{"type":"log"}' >&2; exit 1; }
 version_of() { awk -F'"' -v crate="$1" '/^name = /{n=$2} /^version = /&&n==crate{print $2}' "$(dirname "$manifest")/Cargo.lock"; }
 status=0
@@ -114,7 +118,7 @@ project() {
   echo old | tee .github/workflows/ci.yml > .github/workflows/gone.yml
   cp "$scripts"/{release_lib,security_release,release_pr,release_issues,bring_back}.sh .github/scripts/
   # shellcheck disable=SC2016 # for the script to expand
-  printf '#!/bin/sh\nexit "${CHECKS_FAIL:-0}"\n' > .github/scripts/check_branch.sh
+  printf '#!/bin/sh\necho "checks $*" >> "$WROTE"\nexit "${CHECKS_FAIL:-0}"\n' > .github/scripts/check_branch.sh
   chmod +x .github/scripts/check_branch.sh
   cat > .github/scripts/release_config.sh <<'CONFIG'
 APP=Scratch SHIPPED_CRATE=Cargo.toml BUILD_WORKFLOW=release.yml KEEP_UNRELEASED=no
@@ -126,6 +130,10 @@ automatic_section() { printf '## [%s] - now\n\n- Automatic.\n' "$1"; }
 prepared_section() { printf '## [%s] - now\n\n' "$1"; cat "$2" "$3"; }
 link_changelog() { :; }
 also_major() { [ ! -f broken ] || return 2; ! git diff --quiet "$1" HEAD -- protocol; }
+ask_first() {
+  test ! -f broken-rule
+  git diff --name-only "$1" HEAD -- hardware | sed 's/$/ writes to the hardware/'
+}
 CONFIG
   cargo generate-lockfile --quiet
   cargo update --quiet -p itoa --precise 1.0.5
@@ -422,6 +430,109 @@ git commit --quiet --allow-empty -m "feat!: one more thing"
 run security_release.sh plan
 check "a breaking change doesn't slip into a minor version" says action hold
 
+# A change that the repository wants the owner's yes for (ask_first).
+hardware() { # MESSAGE
+  echo "$1" >> hardware
+  git add hardware
+  git commit --quiet -m "$1"
+}
+merge_release_pr() {
+  git switch --quiet main
+  git merge --quiet --squash release-next > /dev/null
+  git commit --quiet -m "chore(release): the next one (#7)"
+  merged=$(git rev-parse HEAD)
+}
+reason="hardware writes to the hardware"
+project
+hardware "fix: a register"
+run security_release.sh plan
+check "a change that asks first doesn't release itself" says reason "1.1.0 needs the owner's yes ($reason) and waits for the owner to merge the release pull request"
+check "which is no failure" says action none
+NOW=true run security_release.sh plan
+check "not even when asked for now" says action none
+BAD_PATCH=7 run security_release.sh plan
+check "a security fix doesn't wait for it" says tag v1.0.1
+refute "nor does it bring the change along" git cat-file -e "$(value sha):hardware"
+run release_pr.sh
+check "the release pull request keeps the minor number" says version 1.1.0
+check "isn't called a major version" says major false
+check "gives the reason" says asks "$reason"
+check "and says that merging is the yes" grep -q "^\*\*1.1.0 needs your yes ($reason).*Merging this is your yes" "$work/plan/body.md"
+git update-ref refs/remotes/origin/release-next release-next
+git switch --quiet main
+run release_pr.sh
+check "the reason stays while nothing changes" says asks "$reason"
+merge_release_pr
+run security_release.sh plan
+check "such a version that someone else put on main is held" because "1.1.0 waits for the owner's yes ($reason)"
+MERGED_COMMIT=$merged MERGED_BY=someone run security_release.sh plan
+check "also when somebody else merged it" says action hold
+MERGED_COMMIT=$merged run security_release.sh plan
+check "the owner's merge releases it" says tag v1.1.0
+check "main's own commit, not a major version" says sha "$merged"
+echo '// fix' >> src/main.rs
+git commit --quiet -am "fix: what the release's checks found"
+MERGED_COMMIT=$merged run security_release.sh plan
+check "so does a later fix that asks nothing" says sha "$(git rev-parse HEAD)"
+MERGED_COMMIT=$merged MERGED_HEAD=$(git commit-tree -p release-next -m "by hand" 'release-next^{tree}') run security_release.sh plan
+check "a release pull request changed by hand is no yes" because 'its release pull request was changed by hand'
+hardware "fix: another register"
+MERGED_COMMIT=$merged run security_release.sh plan
+check "nor is it one for what came after it" because 'came after its release pull request was written'
+
+project
+run release_pr.sh
+git switch --quiet main
+hardware "fix: a register the pull request doesn't show"
+merge_release_pr
+MERGED_COMMIT=$merged run security_release.sh plan
+check "or for what came before the merge but isn't in it" because 'came after its release pull request was written'
+
+project
+hardware "fix: a register"
+git revert --no-edit HEAD > /dev/null
+run security_release.sh plan
+check "only the difference to the last release counts" says tag v1.1.0
+
+project
+hardware "fix: a register"
+sed -i 's/^itoa = "1"/itoa = "0.4"/' Cargo.toml
+cargo update --quiet
+git commit --quiet -am "fix(deps): another itoa"
+BAD_PATCH=7 run security_release.sh plan
+check "a security fix that only all of main has is held, and named" because "RUSTSEC-0000-0001 in itoa 1.0.5.*The fix is in 1.1.0, which needs the owner's yes ($reason)"
+
+project
+hardware "feat!: another register"
+run release_pr.sh
+check "a major version stays one" says major true
+check "and gives the reason too" grep -q "^\*\*2.0.0 is a major version ($reason)" "$work/plan/body.md"
+git switch --quiet main
+touch broken-rule
+run security_release.sh plan
+check "a rule that fails holds the release" says action hold
+check "and says which" because 'ask_first in release_config.sh failed'
+BAD_PATCH=7 run security_release.sh plan
+check "but not a security fix" says tag v1.0.1
+refute "no release pull request is written then" env OUT="$work/plan" .github/scripts/release_pr.sh
+
+project
+run release_pr.sh
+merge_release_pr
+touch broken-rule
+MERGED_COMMIT=$merged run security_release.sh plan
+check "a rule that fails holds a merged version too" because 'ask_first in release_config.sh failed'
+
+project
+sed -i '/^ask_first() {/,/^}/d' .github/scripts/release_config.sh
+hardware "fix: a register"
+run security_release.sh plan
+check "without the rule nothing asks" says tag v1.1.0
+run release_pr.sh
+check "nor does the release pull request" grep -qx 'asks=' "$work/out"
+sed -i '/^AUR_PACKAGES=/d' .github/scripts/release_config.sh
+check "a repository has to say which AUR packages it has" grep -q "doesn't set AUR_PACKAGES" <(OUT="$work/plan" .github/scripts/security_release.sh plan 2>&1)
+
 project
 git switch --quiet --detach v1.0.0
 git commit --quiet --allow-empty -m "chore(release): v1.0.1"
@@ -700,6 +811,7 @@ refute "checks that fail stop it" ends CHECKS_FAIL=1
 refute "a pull request that doesn't merge is an error" ends STAYS_OPEN=1
 check "trying again works" ends
 check "main has the release" git merge-base --is-ancestor v1.1.0 origin/main
+check "after the checks main requires" wrote '^checks release-back ci.yml deny.yml$'
 check "through our own pull request" wrote '^pr merge 9 .*--auto --merge'
 check "the release's branch is gone" test -z "$(git ls-remote --heads origin refs/heads/security-release)"
 check "and the release pull request is looked at again" wrote '^workflow run release-pr.yml'
@@ -732,6 +844,15 @@ refute "nothing is next when main has nothing merged" wrote '^workflow run secur
 security_fix 1.2.1 1.2.2 "Stays open: RUSTSEC-0000-0003 in cfg-if 1.0.0"
 ENDED=v1.2.2 ends DRY_RUN=false
 check "unless a vulnerability is still open" wrote '^workflow run security-release.yml'
+git switch --quiet main
+git fetch --quiet origin
+git reset --quiet --hard origin/main
+echo 'REQUIRED_WORKFLOWS=(ci.yml bench.yml deny.yml)' >> .github/scripts/release_config.sh
+git commit --quiet -am "ci: main requires another check"
+git push --quiet origin HEAD:main
+security_fix 1.2.2 1.2.3 ""
+ENDED=v1.2.3 ends DRY_RUN=false
+check "a project can require other checks" wrote '^checks release-back ci.yml bench.yml deny.yml$'
 
 # The release commit gets to GitHub once. Another push could be refused.
 git switch --quiet main
@@ -815,6 +936,8 @@ tells PLAN=success ACTION=none BASE=v1.1.0 REASON="nothing" ON_AUR=1.0.0-1 ISSUE
 refute "not while the AUR has an older version" wrote '^issue close'
 tells PLAN=success ACTION=none BASE=v1.1.0 REASON="nothing" ON_GITHUB=v1.0.0 ISSUE="$stuck" report
 refute "nor while GitHub has no release of it" wrote '^issue close'
+change="A change needs your yes"
+export ASKS=""
 tells MAJOR=true VERSION=2.0.0 CHECKS=success ask
 check "a major version asks for the owner's yes" wrote '^issue create --title A major version needs your yes --body Scratch 2.0.0 '
 check "with the pull request to merge" wrote 'open ours and tap Merge'
@@ -825,6 +948,23 @@ tells MAJOR=unknown VERSION= ISSUE="A major version needs your yes" ask
 check "and leaves the question while another release is on its way" test ! -s "$WROTE"
 tells MAJOR=false VERSION=1.1.0 ISSUE="A major version needs your yes" ask
 check "and stops asking once it is settled" wrote '^issue close 5'
+tells MAJOR=false ASKS="a register" VERSION=1.1.0 CHECKS=success ask
+check "a change that asks first asks for the owner's yes" wrote "^issue create --title $change --body Scratch 1.1.0 needs your yes: a register"
+check "with the pull request to merge too" wrote 'open ours and tap Merge'
+tells MAJOR=false ASKS="a register" VERSION=1.1.0 CHECKS=failure ISSUE="$change" ask
+check "in the same issue, with a warning when its checks failed" wrote '^issue edit 5 .*a register'
+check "which says so" wrote 'Wait with that:.* its checks .failed'
+tells MAJOR=false ASKS="a register" VERSION=1.1.0 CHECKS=success ISSUE="A major version needs your yes" ask
+check "a major version that became an ordinary one is settled" wrote '^issue close 5'
+tells MAJOR=true ASKS="a register" VERSION=2.0.0 CHECKS=success ISSUE="$change" ask
+check "and the other way round" wrote '^issue close 5'
+check "with one question for both" wrote '^issue create --title A major version needs your yes .*has a breaking change and needs your yes for more (a register)'
+tells MAJOR=false VERSION=1.1.0 ISSUE="$change" ask
+check "nothing is asked once the change is gone" wrote '^issue close 5'
+tells MAJOR=unknown VERSION= ISSUE="$change" ask
+check "nor changed while another release is on its way" test ! -s "$WROTE"
+# shellcheck disable=SC2016 # GitHub's syntax
+check "the workflow passes the reason on" grep -qF 'ASKS: ${{ steps.prepare.outputs.asks }}' "$scripts/../workflows/release-pr.yml"
 
 project
 git reset --quiet --hard v1.0.0
@@ -845,6 +985,9 @@ spread() {
   mv Cargo.toml Cargo.lock src host/
   cp -R host gas
   sed -i 's/^name = "scratch"/name = "gas"/' gas/Cargo.toml gas/Cargo.lock
+  echo 'cfg-if = "1"' >> gas/Cargo.toml
+  cargo update --quiet --workspace --manifest-path gas/Cargo.toml
+  cargo update --quiet --manifest-path gas/Cargo.toml -p cfg-if --precise 1.0.0
   echo 'app 1.0.0, of 9.1.0.0' > app.txt
   cat >> .github/scripts/release_config.sh <<'CONFIG'
 MANIFEST=host/Cargo.toml SHIPPED_CRATE=host/Cargo.toml OTHER_CRATES=(gas/Cargo.toml) OTHER_TARGET=aarch64-linux-android
@@ -863,6 +1006,11 @@ CONFIG
   git add -A
   git commit --quiet -m "docs: a changelog"
 }
+# What only the other crate has: cfg-if, at 1.0.0 with a vulnerability.
+update_cfg_if() {
+  cargo update --quiet --manifest-path gas/Cargo.toml -p cfg-if --precise 1.0.3
+  git commit --quiet -am "fix(deps): update cfg-if"
+}
 update_itoa() { # CRATE
   cargo update --quiet --manifest-path "$1/Cargo.toml" -p itoa --precise 1.0.10
   git commit --quiet -am "fix(deps): update itoa in $1"
@@ -878,6 +1026,35 @@ check "every place with the version has the new one" test "$(git show "$sha:host
 
 sed -i 's|gas/Cargo.toml|gaz/Cargo.toml|' .github/scripts/release_config.sh
 refute "a crate that isn't there is an error, not a clean audit" env OUT="$work/plan" .github/scripts/security_release.sh plan
+
+spread
+update_itoa host
+AUDITS="$work/audits" run security_release.sh plan
+check "the crate in the folder is released" says tag v1.0.1
+check "the other one is audited for the platform it is built for" test "$(grep 'gas/Cargo.toml.* check advisories' "$work/audits" | grep -o -- '--target=[^ ]*' | sort -u)" = --target=aarch64-linux-android
+check "and the first one for its own" test "$(grep 'host/Cargo.toml.* check advisories' "$work/audits" | grep -o -- '--target=[^ ]*' | sort -u | paste -sd' ')" = "--target=aarch64-unknown-linux-gnu --target=x86_64-unknown-linux-gnu"
+BAD_CRATE=cfg-if BAD_PATCH=0 run security_release.sh plan
+check "a vulnerability that the other crate has had before doesn't hold a release" says tag v1.0.1
+BAD_LICENSE=1 BAD_LICENSE_IN=gas/ run security_release.sh plan
+check "a license cargo-deny refuses there does" because 'cargo-deny refuses'
+update_cfg_if
+BAD_CRATE=cfg-if BAD_FROM=3 run security_release.sh plan
+check "so does a vulnerability that is new there" because "main has a vulnerability that v1.0.0 doesn't: cfg-if RUSTSEC-0000-0002"
+
+RELEASED="" spread
+update_cfg_if
+BAD_CRATE=cfg-if BAD_PATCH=0 run security_release.sh plan
+check "a fix there goes out the same day" says tag v1.0.1
+git commit --quiet --allow-empty -m "feat!: new config"
+BAD_CRATE=cfg-if BAD_PATCH=0 run security_release.sh plan
+check "one that only a major version has is held" says action hold
+check "and the reason names it and says what to do" because 'RUSTSEC-0000-0001 in cfg-if 1.0.0.*The fix is in 2.0.0, which is a major version. Merge the release pull request'
+run security_release.sh plan
+check "without a fix in it the major version just waits" says action none
+run release_pr.sh
+merge_release_pr
+MERGED_COMMIT=$merged run security_release.sh plan
+check "the owner's merge is found by the version in the folder" says tag v2.0.0
 
 RELEASED="" spread
 echo '// unreleased' > host/src/feature.rs

@@ -64,7 +64,7 @@ jobs:
         steps:
             - name: Install tooling
               run: |
-                  pacman -Syu --noconfirm --needed git cargo namcap dkms libusb systemd
+                  pacman -Syu --noconfirm --needed git cargo jq namcap dkms libusb systemd
                   # makepkg refuses to run as root.
                   useradd -m builder
                   # systemd-analyze verify wants to write here, even with --root.
@@ -80,6 +80,10 @@ jobs:
                   runuser -u builder -- git config --global --add safe.directory "$PWD"
             - name: Script tests (version and checksum bump)
               run: runuser -u builder -- env HOME=/home/builder .github/scripts/test_bump_pkgbuild.sh
+            # On every change, since any of them can add code that reaches the hardware.
+            - name: Which changes wait for the owner
+              if: ${{ !inputs.ref }}
+              run: runuser -u builder -- env HOME=/home/builder .github/scripts/test_ask_first.sh
             - name: Package checks, both packages (build, test, namcap)
               if: ${{ !inputs.ref }}
               run: runuser -u builder -- env HOME=/home/builder packaging/check.sh --build
