@@ -2,7 +2,9 @@ name: linuwu-sense-dkms-git
 
 # Builds the linuwu-sense-dkms-git package, compiles the kernel module for Arch's
 # current kernel, and pushes the package to the AUR when its files in
-# packaging/aur/linuwu-sense-dkms-git differ from the AUR's.
+# packaging/aur/linuwu-sense-dkms-git differ from the AUR's. The module writes to
+# the hardware, so that push waits for the owner's approval in the environment
+# hardware-release. Nothing waits while the files match.
 #
 # Daily too: the package takes upstream's latest commit at build time, so either
 # upstream or a new kernel can break it for users without a change here. A red
@@ -29,10 +31,13 @@ on:
 
 permissions:
   contents: read
+  actions: read # the environment's rules
 
+# A run that waits for approval is in progress too, and would hold up every later
+# one. A newer run builds the newer files and asks again, so it replaces it.
 concurrency:
   group: aur-linuwu-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -50,12 +55,27 @@ jobs:
     steps:
       - name: Install tooling and a kernel
         run: |
-          pacman -Syu --noconfirm --needed git dkms linux linux-headers
+          pacman -Syu --noconfirm --needed git dkms jq linux linux-headers
           useradd -m builder
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # GitHub creates an environment that doesn't exist, without any rule.
+      - name: The push waits for the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          environment=$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/hardware-release
+          get() { curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$1"; }
+          rules=$(get "$environment")
+          branches=$(get "$environment/deployment-branch-policies")
+          if ! jq -e 'any(.protection_rules[]; .type == "required_reviewers" and ([.reviewers[].reviewer.login] == [env.GITHUB_REPOSITORY_OWNER]))' <<< "$rules" ||
+            ! jq -e '[.branch_policies[].name] == ["main"]' <<< "$branches"; then
+            echo "::error::the environment hardware-release must require a review by $GITHUB_REPOSITORY_OWNER, and allow main only. Without that the kernel module's package goes to the AUR unasked. Restore both in the repository's settings, under Environments."
+            exit 1
+          fi
 
       - name: Script tests
         run: |
@@ -95,6 +115,24 @@ jobs:
           runuser -u builder -- env HOME=/home/builder git clone https://aur.archlinux.org/linuwu-sense-dkms-git.git "$work/aur"
           runuser -u builder -- env HOME=/home/builder "$PWD/.github/scripts/linuwu_payload.sh" "$work/payload" "$work/aur" | tee -a "$GITHUB_OUTPUT"
 
+      # For the owner, who decides from the run's page.
+      - name: Show what would change on the AUR
+        if: steps.payload.outputs.changed == 'true'
+        run: |
+          cd /home/builder/work
+          git config --global --add safe.directory '*'
+          export GIT_DIR=$PWD/aur/.git GIT_WORK_TREE=$PWD/payload
+          git add -A -- ':!.gitignore'
+          {
+            echo "### linuwu-sense-dkms-git ${{ steps.payload.outputs.version }} differs from the AUR"
+            echo
+            echo "On main, the push waits for approval. Approving sends this to everyone who installs or updates the package."
+            echo
+            echo '````diff'
+            git diff --cached -- ':!.gitignore' ':!.SRCINFO'
+            echo '````'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - if: steps.payload.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -103,11 +141,13 @@ jobs:
           include-hidden-files: true # .SRCINFO
           if-no-files-found: error
 
-  # Runs nothing from the package, near the AUR key.
+  # Waits for the owner. The only job here that gets the AUR key, and it runs
+  # nothing from the package.
   publish:
     name: Publish to the AUR
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.changed == 'true'
+    environment: hardware-release
     timeout-minutes: 10
     runs-on: ubuntu-latest
     container: archlinux:base-devel
@@ -148,6 +188,7 @@ jobs:
           git ls-files -z -- ':!.gitignore' | xargs -0 -r rm -f
           cp -R ../payload/. .
           git add -A
+          if git diff --cached --quiet; then echo "The AUR has these files already."; exit 0; fi
           git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
             commit -m "linuwu-sense-dkms-git: update to $VERSION"
           git push origin HEAD:master

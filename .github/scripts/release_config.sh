@@ -6,7 +6,8 @@ APP=Arch-Sense
 SHIPPED_CRATE=Cargo.toml
 BUILD_WORKFLOW=release.yml
 # The AUR packages a release updates. linuwu-sense-dkms-git follows upstream by
-# itself, and aur-linuwu.yml publishes it when its packaging changes.
+# itself, and aur-linuwu.yml publishes a change to its packaging once the owner
+# approves it.
 AUR_PACKAGES=(arch-sense)
 VERSIONED_DOCS=(packaging/aur/arch-sense/PKGBUILD)
 # Changes to these never reach the arch-sense package.

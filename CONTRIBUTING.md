@@ -146,4 +146,8 @@ Publishing the release, not the tag, starts `release.yml`. Nothing has to be rec
 
 ### The kernel module package
 
-`linuwu-sense-dkms-git` has no releases. It takes upstream's latest commit whenever somebody builds it. [`aur-linuwu.yml`](.github/workflows/aur-linuwu.yml) builds it daily and after every change to [its files](packaging/aur/linuwu-sense-dkms-git), compiles the module for Arch's current kernel, and pushes the files to the AUR when they differ. It sets `pkgrel` by itself. When upstream or a new kernel breaks the build, the daily report opens an issue.
+`linuwu-sense-dkms-git` has no releases. It takes upstream's latest commit whenever somebody builds it. [`aur-linuwu.yml`](.github/workflows/aur-linuwu.yml) builds it daily and after every change to [its files](packaging/aur/linuwu-sense-dkms-git), compiles the module for Arch's current kernel, and compares the files with the AUR's. It sets `pkgrel` by itself. When upstream or a new kernel breaks the build, the daily report opens an issue.
+
+The module writes to the hardware, so when the files differ, the push waits until the owner approves it in the environment `hardware-release`. GitHub asks them, in its app too, and the run's page shows the difference. Until then each daily run replaces the one that waits and asks again. To refuse, reject the run and revert the change on `main`. Nothing waits while the files match.
+
+The approval covers the packaging only. A new upstream commit reaches users without one, because the package fetches it when they build it.
