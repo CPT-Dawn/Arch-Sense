@@ -35,8 +35,9 @@ permissions:
 
 # A run that waits for approval is in progress too, and would hold up every later
 # one. A newer run builds the newer files and asks again, so it replaces it.
+# Runs of the start job are only a few seconds long and never replaced.
 concurrency:
-  group: aur-linuwu-${{ github.ref }}
+  group: aur-linuwu-${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -44,8 +45,26 @@ defaults:
     shell: bash
 
 jobs:
+  # A push or the schedule starts the real run as a workflow_dispatch, because
+  # GitHub leaves those out of the commit's checks. A replaced, rejected or
+  # expired run would turn main's commit red otherwise.
+  start:
+    name: Start the build
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run aur-linuwu.yml --ref "$GITHUB_REF_NAME"
+
   build:
     name: Build for Arch's current kernel
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 20
     runs-on: ubuntu-latest
     container: archlinux:base-devel
@@ -146,7 +165,7 @@ jobs:
   publish:
     name: Publish to the AUR
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.changed == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && needs.build.outputs.changed == 'true'
     environment: hardware-release
     timeout-minutes: 10
     runs-on: ubuntu-latest
