@@ -6,6 +6,10 @@ name: Check
 on:
     push:
     pull_request:
+    # Daily too: a quiet tree still breaks when a toolchain or runner moves.
+    schedule:
+        - cron: "47 6 * * *"
+    workflow_dispatch:
 
 permissions:
     contents: read

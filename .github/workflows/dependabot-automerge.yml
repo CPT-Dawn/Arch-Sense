@@ -17,9 +17,16 @@ jobs:
       - name: Read the update's metadata
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      # With no required check, GitHub would merge at once instead of waiting.
+      # So this refuses unless the base branch requires at least one.
       - name: Queue auto-merge for patch and minor updates
         if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/$BASE" \
+            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length')
+          [ "$required" -gt 0 ] || { echo "::error::$BASE requires no status checks, so the merge would not wait. Not merging."; exit 1; }
+          gh pr merge --auto --squash "$PR_URL"
