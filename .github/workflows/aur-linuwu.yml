@@ -6,9 +6,10 @@ name: linuwu-sense-dkms-git
 # the hardware, so that push waits for the owner's approval in the environment
 # hardware-release. Nothing waits while the files match.
 #
-# Daily too: the package takes upstream's latest commit at build time, so either
-# upstream or a new kernel can break it for users without a change here. A red
-# run on main opens an issue (report.yml).
+# The package is pinned to one upstream commit. Every run pins upstream's latest
+# (pin_linuwu.sh), so a new commit is a difference too, and reaches users once the
+# owner has approved it. Daily, because upstream moves and a new kernel can break
+# the module without a change here. A red run on main opens an issue (report.yml).
 #
 # The module is compiled and never loaded: a runner has no Acer hardware.
 
@@ -18,12 +19,15 @@ on:
     paths:
       - "packaging/aur/linuwu-sense-dkms-git/**"
       - ".github/scripts/linuwu_payload.sh"
+      - ".github/scripts/pin_linuwu.sh"
       - ".github/workflows/aur-linuwu.yml"
   pull_request:
     paths:
       - "packaging/aur/linuwu-sense-dkms-git/**"
       - ".github/scripts/linuwu_payload.sh"
+      - ".github/scripts/pin_linuwu.sh"
       - ".github/scripts/test_linuwu_payload.sh"
+      - ".github/scripts/test_pin_linuwu.sh"
       - ".github/workflows/aur-linuwu.yml"
   schedule:
     - cron: "13 7 * * *"
@@ -100,6 +104,11 @@ jobs:
         run: |
           chown -R builder:builder .
           runuser -u builder -- env HOME=/home/builder .github/scripts/test_linuwu_payload.sh
+          runuser -u builder -- env HOME=/home/builder .github/scripts/test_pin_linuwu.sh
+
+      # In this checkout only. Approving publishes the files built here.
+      - name: Pin upstream's latest commit
+        run: runuser -u builder -- env HOME=/home/builder .github/scripts/pin_linuwu.sh packaging/aur/linuwu-sense-dkms-git
 
       - name: Package checks
         run: runuser -u builder -- env HOME=/home/builder packaging/aur/linuwu-sense-dkms-git/tests/check.sh
@@ -140,6 +149,33 @@ jobs:
         run: |
           cd /home/builder/work
           git config --global --add safe.directory '*'
+          upstream=https://github.com/0x7375646F/Linuwu-Sense
+          new=$(sed -n 's/^_commit=//p' payload/PKGBUILD)
+          # The first pinned package replaces one that names its commit in pkgver only.
+          old=$(sed -n 's/^_commit=//p' aur/PKGBUILD)
+          old=${old:-$(sed -n 's/^pkgver=.*\.//p' aur/PKGBUILD)}
+          module=$PWD/build/src/linuwu-sense
+          {
+            echo "### The kernel module's code"
+            echo
+            if [[ $new == "$old"* ]]; then
+              echo "No change: it stays at upstream commit $new."
+            elif ! git -C "$module" cat-file -e "$old^{commit}"; then
+              echo "Upstream no longer has the AUR's commit $old, so there is no difference to show. New: [$new]($upstream/commit/$new)"
+            else
+              echo "Upstream moved from $old to $new: [compare]($upstream/compare/$old...$new)"
+              echo
+              echo '````````diff'
+              git -C "$module" log --format='%h %an: %s' "$old..$new"
+              echo
+              # A step's summary holds 1 MB. The link has the rest.
+              git -C "$module" diff "$old" "$new" -- src/linuwu_sense.c > module.diff
+              head -c 400000 module.diff
+              echo
+              echo '````````'
+            fi
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           export GIT_DIR=$PWD/aur/.git GIT_WORK_TREE=$PWD/payload
           git add -A -- ':!.gitignore'
           {

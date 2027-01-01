@@ -103,7 +103,7 @@ It can't show any of these:
 
 Because of that, a release that changes what controls the hardware, or what gives access to it, waits for the owner's yes. It keeps its number, patch or minor. An issue links the release pull request, and merging that is the yes.
 
-`ask_first` in [`release_config.sh`](.github/scripts/release_config.sh) decides. Everything that ships counts, new files too: fans, battery, Thermal Profile, lighting, Boot Restore, the udev rules, the systemd unit, the install script and the USB library. Only drawing code and texts (`HARMLESS`), other dependencies, docs and tests don't. [`test_ask_first.sh`](.github/scripts/test_ask_first.sh) runs on every pull request. It fails when a file on the `HARMLESS` list can reach the hardware, and when a new dependency isn't sorted yet.
+`ask_first` in [`release_config.sh`](.github/scripts/release_config.sh) decides. Everything that ships counts, new files too: fans, battery, Thermal Profile, lighting, Boot Restore, the settings list with its mouse clicks, `Cargo.toml`, the udev rules, the systemd unit, the install script and the USB library. Only the files that just draw (`HARMLESS`), version numbers, other dependencies' updates, docs and tests don't. [`test_ask_first.sh`](.github/scripts/test_ask_first.sh) runs on every pull request. It fails when a file on the `HARMLESS` list can do more than draw, when something is compiled from a folder that doesn't count, and when a new dependency isn't sorted yet.
 
 A security fix that only updates vulnerable crates never waits. Say in the pull request whether you tried a hardware change on a laptop.
 
@@ -146,8 +146,10 @@ Publishing the release, not the tag, starts `release.yml`. Nothing has to be rec
 
 ### The kernel module package
 
-`linuwu-sense-dkms-git` has no releases. It takes upstream's latest commit whenever somebody builds it. [`aur-linuwu.yml`](.github/workflows/aur-linuwu.yml) builds it daily and after every change to [its files](packaging/aur/linuwu-sense-dkms-git), compiles the module for Arch's current kernel, and compares the files with the AUR's. It sets `pkgrel` by itself. When upstream or a new kernel breaks the build, the daily report opens an issue.
+`linuwu-sense-dkms-git` has no releases. Its PKGBUILD names one upstream commit, and everybody who builds it gets that one. [`aur-linuwu.yml`](.github/workflows/aur-linuwu.yml) runs daily and after every change to [its files](packaging/aur/linuwu-sense-dkms-git). It pins upstream's latest commit, builds the package, compiles the module for Arch's current kernel, and compares the files with the AUR's. It sets `pkgrel` by itself. When upstream or a new kernel breaks the build, the daily report opens an issue.
 
-The module writes to the hardware, so when the files differ, the push waits until the owner approves it in the environment `hardware-release`. GitHub asks them, in its app too, and the run's page shows the difference. Until then each daily run replaces the one that waits and asks again. To refuse, reject the run and revert the change on `main`. Nothing waits while the files match.
+The module writes to the hardware, so when the files differ, the push waits until the owner approves it in the environment `hardware-release`. GitHub asks them, in its app too, and the run's page shows what changed in the module and in the packaging. Until then users keep the commit they have, and each daily run replaces the one that waits and asks again. Nothing waits while the files match.
 
-The approval covers the packaging only. A new upstream commit reaches users without one, because the package fetches it when they build it.
+To refuse, reject the run. Then revert the change on `main`, or for an upstream commit, put the last good one in `_commit` in the [PKGBUILD](packaging/aur/linuwu-sense-dkms-git/PKGBUILD) with ` # held` after it, or the next run asks again. Remove ` # held` to follow upstream again.
+
+Users update it like any other AUR package. `pkgver` is the pinned commit's number and hash, so it rises with each new pin. Paru and yay don't look for newer commits of a pinned source, so `--devel` has nothing to do here.

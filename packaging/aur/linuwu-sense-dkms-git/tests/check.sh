@@ -37,6 +37,7 @@ check_srcinfo() {
   expect "depends on dkms" grep -q $'^\tdepends = dkms' <<<"$info"
   expect "arch is any" grep -q $'^\tarch = any$' <<<"$info"
   expect "sources upstream Linuwu-Sense via git" grep -q 'source = .*git+https://github.com/0x7375646F/Linuwu-Sense' <<<"$info"
+  expect "upstream is pinned to one commit" grep -Eq 'source = .*git\+https://github.com/0x7375646F/Linuwu-Sense\.git#commit=[0-9a-f]{40}$' <<<"$info"
   expect "maintainer is CPT_Dawn" grep -q '^# Maintainer: CPT_Dawn <ping@cptdawn.dev>' "$here/PKGBUILD"
 }
 
@@ -58,7 +59,9 @@ build_package() { # build once, extract to $work/root; sets $pkgfile, $ver, $roo
 check_package() {
   build_package || return
   expect "pkgver looks like r<count>.<sha>" grep -Eq '^r[0-9]+\.[0-9a-f]+$' <<<"$ver"
-  local src=$root/usr/src/linuwu-sense-$ver
+  local src=$root/usr/src/linuwu-sense-$ver commit
+  commit=$(sed -nE 's/^_commit=([0-9a-f]{40}).*/\1/p' "$here/PKGBUILD")
+  expect "the pinned commit is what was built" test "${ver##*.}" = "${commit:0:7}"
   expect "DKMS source tree has dkms.conf" test -f "$src/dkms.conf"
   expect "DKMS source tree has Kbuild" test -f "$src/Kbuild"
   expect "DKMS source tree has the module source" test -f "$src/src/linuwu_sense.c"
@@ -103,7 +106,7 @@ check_patch() {
 
   dir=$(upstream_copy fresh)
   if (($(ph16_71_entries "$dir") == 0)); then
-    expect "patch applies cleanly to current upstream" run_prepare "$dir"
+    expect "patch applies cleanly to the pinned commit" run_prepare "$dir"
     expect "patch adds exactly one PH16-71 entry" test "$(ph16_71_entries "$dir")" -eq 1
   else
     echo "skip patch-applies check (upstream has the PH16-71 entry again: drop the patch)"

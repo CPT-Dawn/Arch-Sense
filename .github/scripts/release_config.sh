@@ -5,9 +5,9 @@
 APP=Arch-Sense
 SHIPPED_CRATE=Cargo.toml
 BUILD_WORKFLOW=release.yml
-# The AUR packages a release updates. linuwu-sense-dkms-git follows upstream by
-# itself, and aur-linuwu.yml publishes a change to its packaging once the owner
-# approves it.
+# The AUR packages a release updates. linuwu-sense-dkms-git isn't one:
+# aur-linuwu.yml publishes it, each time the owner approves a new upstream commit
+# or a change to its packaging.
 AUR_PACKAGES=(arch-sense)
 VERSIONED_DOCS=(packaging/aur/arch-sense/PKGBUILD)
 # Changes to these never reach the arch-sense package.
@@ -53,9 +53,10 @@ also_major() { false; } # BASE
 
 # A release that changes what Arch-Sense does to the hardware waits for the
 # owner, because no check here runs on a laptop. Everything that ships counts,
-# new files too, except these: they only draw or hold text. test_ask_first.sh
-# fails when one of them writes, opens or runs anything.
-HARMLESS=(src/ui src/theme.rs src/constants.rs)
+# new files too, except these: they only draw. test_ask_first.sh fails when one
+# of them can do more. src/ui/list.rs and src/ui/mod.rs aren't here, because they
+# record which setting a mouse click changes.
+HARMLESS=(src/theme.rs src/ui/{cards,doctor,experimental,footer,header,overlay,preview,unsupported}.rs)
 # The crates that talk to the hardware, and the direct dependencies that don't.
 # test_ask_first.sh fails on a dependency that is in neither.
 HARDWARE_CRATES=(rusb libusb1-sys)
@@ -64,7 +65,7 @@ OTHER_DEPENDENCIES=(anyhow clap crossterm ratatui serde serde_json tempfile sign
 # Prints why HEAD needs the owner's yes although it isn't a major version, and
 # nothing when it doesn't. BASE is the last release.
 ask_first() { # BASE
-  local base=$1 pkgbuild=packaging/aur/arch-sense/PKGBUILD path changed crates paths=(.)
+  local base=$1 pkgbuild=packaging/aur/arch-sense/PKGBUILD path changed paths=(.)
   for path in "${UNSHIPPED[@]}" "${HARMLESS[@]}" Cargo.toml Cargo.lock "$pkgbuild"; do
     paths+=(":(exclude,glob)$path" ":(exclude,glob)$path/**")
   done
@@ -72,16 +73,43 @@ ask_first() { # BASE
     # A file that moves counts at both places.
     git diff --name-only --no-renames "$base" HEAD -- "${paths[@]}"
     if [ "$(recipe "$base:$pkgbuild")" != "$(recipe "HEAD:$pkgbuild")" ]; then echo "$pkgbuild"; fi
-    crates=$(IFS='|'; echo "${HARDWARE_CRATES[*]}")
-    LC_ALL=C comm -3 <(git show "$base:Cargo.lock" | locked) <(git show HEAD:Cargo.lock | locked) |
-      tr -d '\t' | sed -nE "s/^($crates)@.*/the crate \1/p"
+    if [ "$(manifest "$base:Cargo.toml")" != "$(manifest HEAD:Cargo.toml)" ]; then echo Cargo.toml; fi
+    for path in "${HARDWARE_CRATES[@]}"; do
+      if [ "$(locked_crate "$base:Cargo.lock" "$path")" != "$(locked_crate HEAD:Cargo.lock "$path")" ]; then echo "the crate $path"; fi
+    done
   )
   [ -n "$changed" ] || return 0
   echo "it changes what controls the laptop's hardware or gives access to it, and no check has tried that on a laptop. Changed: $(listed <<< "$changed")"
 }
 
-# A PKGBUILD without what every release changes: the version, the tarball and its
-# checksum. The other checksums change with their files, which count themselves.
+# A PKGBUILD without what every release changes: the version and the checksums.
+# The packaged files count themselves. The tarball's address is left out only in
+# its two known forms, the attached file and GitHub's archive of the tag.
+# shellcheck disable=SC2016 # the PKGBUILD expands these
 recipe() { # REVISION:PATH
-  git show "$1" | sed -E "/^#/d; /^pkg(ver|rel)=/d; /^sha256sums=\(/,/\)/d; /^  \"[$]pkgname-[$]pkgver\.tar\.gz::/d"
+  git show "$1" | sed -E '/^#/d; /^pkg(ver|rel)=/d; /^sha256sums=\(/{:sums;/\)/!{N;b sums};d}' |
+    grep -vxF -e '  "$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz"' \
+      -e '  "$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz"'
+}
+
+# Cargo.toml without its version numbers: the package's own and those of its
+# dependencies. Cargo.lock says which version of a hardware crate ships.
+manifest() { # REVISION:PATH
+  git show "$1" | awk '
+    /^[[:space:]]*#/ { next }
+    /^\[/ { section = $0 }
+    section == "[package]" { sub(/^version = "[^"]*"$/, "version") }
+    section ~ /dependencies[].]/ {
+      if (/^[A-Za-z0-9_-]+ = "[^"]*"$/) sub(/"[^"]*"/, "")
+      gsub(/(^|[{, ])version = "[^"]*"/, " version")
+    }
+    { print }'
+}
+
+# The version, source and checksum of CRATE in a lockfile.
+locked_crate() { # REVISION:PATH CRATE
+  git show "$1" | awk -v crate="$2" '
+    /^\[\[/ { on = 0 }
+    $0 == "name = \"" crate "\"" { on = 1 }
+    on && /^(name|version|source|checksum) = /'
 }

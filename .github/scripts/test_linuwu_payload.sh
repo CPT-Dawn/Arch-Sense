@@ -11,7 +11,7 @@ expect() { # DESCRIPTION COMMAND...
   if "$@" >/dev/null 2>&1; then printf 'ok   %s\n' "$what"; else printf 'FAIL %s\n' "$what"; fails=$((fails + 1)); fi
 }
 pkgbuild() { # PKGVER PKGREL
-  printf "pkgname=linuwu-sense-dkms-git\npkgver=%s\npkgrel=%s\npkgdesc=x\narch=('any')\nsource=('Kbuild')\nsha256sums=('SKIP')\npackage() { :; }\n" "$1" "$2"
+  printf "pkgname=linuwu-sense-dkms-git\n_commit=${1#*.}\npkgver=%s\npkgrel=%s\npkgdesc=x\narch=('any')\nsource=('Kbuild')\nsha256sums=('SKIP')\npackage() { :; }\n" "$1" "$2"
 }
 project() { # the AUR has r5.abc-2, and the package was just built at r5.abc
   rm -rf "$work/new" "$work/aur"
@@ -30,7 +30,8 @@ run
 expect "the same files are no change" says changed=false
 project r6.def
 run
-expect "a new upstream commit alone is no change" says changed=false
+expect "a new upstream commit alone is a change" says changed=true
+expect "and starts at pkgrel 1" says version=r6.def-1
 
 project
 echo more >>"$work/new/Kbuild"
@@ -53,6 +54,12 @@ project
 touch "$work/aur/dropped.patch"
 run
 expect "a dropped file is a change" says changed=true
+
+project r4.def
+expect "a version lower than the AUR's is refused" bash -c '! "$1" "$2" "$3"' _ "$here/linuwu_payload.sh" "$work/new" "$work/aur"
+sed -i 's/^pkgver=/epoch=1\n&/' "$work/new/PKGBUILD"
+run
+expect "unless epoch makes it higher" says changed=true
 
 project 0
 echo "# note" >>"$work/new/PKGBUILD"
