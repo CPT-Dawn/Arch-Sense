@@ -146,10 +146,49 @@ jobs:
   publish:
     name: Publish to the AUR
     needs: build
-    if: github.event_name == 'workflow_dispatch' && needs.build.outputs.changed == 'true'
-    environment: trial
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.changed == 'true'
+    environment: hardware-release
     timeout-minutes: 10
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - run: echo trial
+      - name: Install tooling
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur-payload
+          path: payload
+
+      - name: Configure SSH for the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          [[ -n "$AUR_SSH_PRIVATE_KEY" ]] || { echo "Repository secret AUR_SSH_PRIVATE_KEY is not set." >&2; exit 1; }
+          # ssh reads the passwd home (/root), not the $HOME Actions sets in containers.
+          mkdir -p /root/.ssh
+          if grep -q "BEGIN .*PRIVATE KEY" <<< "$AUR_SSH_PRIVATE_KEY"; then
+            printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > /root/.ssh/aur
+          else
+            printf '%s' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r\n' | base64 -d > /root/.ssh/aur
+          fi
+          chmod 600 /root/.ssh/aur
+          ssh-keygen -y -f /root/.ssh/aur > /dev/null || { echo "AUR_SSH_PRIVATE_KEY is not a valid private key." >&2; exit 1; }
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> /root/.ssh/known_hosts
+          printf 'Host aur.archlinux.org\n  User aur\n  IdentityFile /root/.ssh/aur\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' > /root/.ssh/config
+
+      - name: Push to the AUR
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          git config --global --add safe.directory '*'
+          git clone ssh://aur@aur.archlinux.org/linuwu-sense-dkms-git.git aur
+          cd aur
+          # The payload replaces every file but the AUR repository's own .gitignore.
+          git ls-files -z -- ':!.gitignore' | xargs -0 -r rm -f
+          cp -R ../payload/. .
+          git add -A
+          if git diff --cached --quiet; then echo "The AUR has these files already."; exit 0; fi
+          git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
+            commit -m "linuwu-sense-dkms-git: update to $VERSION"
+          git push origin HEAD:master
