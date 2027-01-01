@@ -46,7 +46,7 @@ tag_exists() { # TAG
 # AUR is down.
 look_for() { # TAG
   if ! MISSING=$(missing_from "$1" | listed); then
-    MISSING="some places (the AUR couldn't be read, so look there whether it has $1)"
+    MISSING="some places (GitHub${AUR_PACKAGES[0]:+ or the AUR} couldn't be read, so look there for $1)"
   fi
 }
 
@@ -85,7 +85,7 @@ Close this yourself once $UNDO is out again under a newer number."
     release)
       if [ "$RELEASE" != success ]; then
         if ! tag_exists "$TAG"; then
-          tell "$stuck" "$TAG [failed its checks]($RUN_URL), so nothing was published and the AUR still has the last release. $again"
+          tell "$stuck" "$TAG [failed its checks]($RUN_URL), so nothing was published${AUR_PACKAGES[0]:+ and the AUR still has the last release}. $again"
           return
         fi
         look_for "$TAG"
@@ -104,7 +104,7 @@ Close this yourself once $UNDO is out again under a newer number."
   # shellcheck disable=SC2153 # VERSION comes from the workflow
   gh issue create --title "$APP $VERSION was released automatically" --assignee "$OWNER" --body "$body
 
-[$TAG on GitHub](https://github.com/$REPO/releases/tag/$TAG). The AUR has it too. Nothing is needed from you; close this when you have read it.
+[$TAG on GitHub](https://github.com/$REPO/releases/tag/$TAG).${AUR_PACKAGES[0]:+ The AUR has it too.} Nothing is needed from you; close this when you have read it.
 
 If it turns out to be bad, \`gh workflow run security-release.yml -f undo=OLDER_TAG\` ships the older one again and pauses automatic releases. \`gh workflow disable security-release.yml\` stops them."
 }

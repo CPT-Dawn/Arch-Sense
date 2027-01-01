@@ -13,6 +13,8 @@ trap 'rm -rf "$work"' EXIT
 # The scripts make temporary folders too, and a runner would throw them away.
 mkdir "$work/tmp"
 export TMPDIR="$work/tmp"
+# cargo would start a shared sccache server in that folder, and it outlives it.
+export RUSTC_WRAPPER=""
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export HOME="$work" GIT_CONFIG_NOSYSTEM=1
 git() { command git -c user.name=T -c user.email=t@example.com "$@"; }
@@ -149,7 +151,7 @@ value() { sed -n "s/^$1=//p" "$work/out"; }
 says() { [ "$(value "$1")" = "$2" ]; }
 wrote() { grep -q -- "$1" "$WROTE"; }
 because() { grep -q -- "^reason=.*$1" "$work/out"; }
-itoa_in() { [ "$(git show "$1:Cargo.lock" | awk -F'"' '/^name = /{n=$2} /^version = /&&n=="itoa"{print $2}')" = "$2" ]; }
+itoa_in() { [ "$(git show "$1:${3:-Cargo.lock}" | awk -F'"' '/^name = /{n=$2} /^version = /&&n=="itoa"{print $2}')" = "$2" ]; }
 
 project
 run security_release.sh plan
@@ -832,6 +834,82 @@ run release_pr.sh
 check "docs alone prepare no release" says ready false
 run security_release.sh plan
 check "and release nothing" says reason "nothing that ships has changed since v1.0.0"
+
+# Another layout: the shipped crate in a folder, one more with a lockfile of its
+# own, the version in a third place, no AUR package, and a last release from
+# before there was a changelog.
+spread() {
+  project
+  rm -r .git README.md host gas src/feature.rs 2> /dev/null || true
+  mkdir host
+  mv Cargo.toml Cargo.lock src host/
+  cp -R host gas
+  sed -i 's/^name = "scratch"/name = "gas"/' gas/Cargo.toml gas/Cargo.lock
+  echo 'app 1.0.0, of 9.1.0.0' > app.txt
+  cat >> .github/scripts/release_config.sh <<'CONFIG'
+MANIFEST=host/Cargo.toml SHIPPED_CRATE=host/Cargo.toml OTHER_CRATES=(gas/Cargo.toml) OTHER_TARGET=aarch64-linux-android
+AUR_PACKAGES=() VERSIONED_DOCS=()
+also_version() { sed -i "s/^app [^,]*/app $2/" "$1/app.txt"; }
+CONFIG
+  mv CHANGELOG.md "$work/changelog"
+  cargo update --quiet --manifest-path host/Cargo.toml -p itoa --precise 1.0.5
+  cargo update --quiet --manifest-path gas/Cargo.toml -p itoa --precise 1.0.5
+  git init --quiet --initial-branch main
+  git config user.useConfigOnly true
+  git add -A
+  git commit --quiet -m "feat: first"
+  GIT_COMMITTER_DATE=${RELEASED:-$(date -u +%FT%TZ)} git tag -a v1.0.0 -m "Scratch 1.0.0"
+  sed 's/^## \[1/## Unreleased\n\n- Later.\n\n&/' "$work/changelog" > CHANGELOG.md
+  git add -A
+  git commit --quiet -m "docs: a changelog"
+}
+update_itoa() { # CRATE
+  cargo update --quiet --manifest-path "$1/Cargo.toml" -p itoa --precise 1.0.10
+  git commit --quiet -am "fix(deps): update itoa in $1"
+}
+
+spread
+update_itoa gas
+run security_release.sh plan
+sha=$(value sha)
+check "an update in the other lockfile is released" says tag v1.0.1
+check "and named" test "$(cat "$work/plan/updates")" = "itoa 1.0.10"
+check "every place with the version has the new one" test "$(git show "$sha:host/Cargo.toml" | sed -n 3p) $(git show "$sha:app.txt")" = 'version = "1.0.1" app 1.0.1, of 9.1.0.0'
+
+sed -i 's|gas/Cargo.toml|gaz/Cargo.toml|' .github/scripts/release_config.sh
+refute "a crate that isn't there is an error, not a clean audit" env OUT="$work/plan" .github/scripts/security_release.sh plan
+
+RELEASED="" spread
+echo '// unreleased' > host/src/feature.rs
+git add -A
+git commit --quiet -m "feat: unreleased work"
+update_itoa host
+update_itoa gas
+export BAD_PATCH=7
+run security_release.sh plan
+sha=$(value sha)
+check "a fix for the crate in the folder is released alone" says kind security
+check "as the next patch version" says tag v1.0.1
+check "with its own lockfile updated" itoa_in "$sha" 1.0.10 host/Cargo.lock
+check "and the other one left as it was" itoa_in "$sha" 1.0.5 gas/Cargo.lock
+refute "without the unreleased feature" git cat-file -e "$sha:host/src/feature.rs"
+check "the first changelog lists both releases, and nothing unreleased" test "$(git show "$sha:CHANGELOG.md" | grep -E '^(##|-)' | paste -sd'|')" = "## [1.0.1] - now|- Automatic.|## [1.0.0] - 2026-01-01|- First."
+git tag -a v1.0.1 -F "$work/plan/tag.txt" "$sha"
+run security_release.sh merge-back v1.0.1
+check "main takes it back" test "$(sed -n 3p host/Cargo.toml) $(cat app.txt) $(grep -c '^- Later' CHANGELOG.md)" = 'version = "1.0.1" app 1.0.1, of 9.1.0.0 1'
+run security_release.sh plan
+check "a fix in the other lockfile takes all of main, without waiting a week" says tag v1.1.0
+BAD_PATCH=12 run security_release.sh plan
+check "but not while main has none" says action none
+unset BAD_PATCH
+run security_release.sh undo v1.0.0
+check "a release without a changelog can be shipped again" says tag v1.0.2
+check "with every release listed" test "$(git show "$(value sha):CHANGELOG.md" | grep -c '^## \[')" = 3
+tells "${ready[@]}" KIND=security VERSION=1.0.1 TAG=v1.0.1 RELEASE=success MERGE_BACK=success report
+check "the owner hears of a security release without the AUR" wrote '^issue create --title Scratch 1.0.1 was released'
+refute "which has no part in it" wrote 'AUR'
+tells "${ready[@]}" TAG=v1.0.9 RELEASE=skipped MERGE_BACK=skipped report
+refute "nor in a release that failed" wrote 'AUR'
 
 check "the scripts leave nothing behind elsewhere" test -n "$(ls "$work/tmp")"
 

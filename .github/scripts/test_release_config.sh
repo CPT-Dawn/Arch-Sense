@@ -44,7 +44,9 @@ section() { (cd "$tree" && automatic_section "$new" "$1"); }
 section "$fixes" > "$OUT/section.md"
 check "a security release's section has its heading" grep -qE "^## \[${new//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$OUT/section.md"
 for word in RUSTSEC-0000-0001 itoa 1.0.10; do check "and names $word" grep -qF "$word" "$OUT/section.md"; done
-check "it fits into $base's changelog" add_changelog "$tree" "$OUT/section.md" "$new" "$last"
+# A release whose changelog had another form takes main's (give_changelog).
+if ! grep -qF "## [$last]" "$tree/CHANGELOG.md"; then git show HEAD:CHANGELOG.md > "$tree/CHANGELOG.md"; fi
+check "it fits into the changelog" add_changelog "$tree" "$OUT/section.md" "$new" "$last"
 check "above $last's" test "$(grep -m2 '^## \[[0-9]' "$tree/CHANGELOG.md" | cut -d']' -f1 | paste -sd' ')" = "## [$new ## [$last"
 undone=$(GOOD=0.0.1 BAD=$last section /dev/null)
 check "an undo's section names the withdrawn version" has "$undone" "$last"

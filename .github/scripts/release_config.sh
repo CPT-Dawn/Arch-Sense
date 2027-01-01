@@ -15,15 +15,9 @@ KEEP_UNRELEASED=no
 
 release_subject() { echo "chore(release): v$1"; }
 
-# Up to 2.1.2, a release's own changelog has headings like "## 2.1.2 (2026-12-31)".
-# A release made from one of those gets today's, "## [2.1.2] - 2026-12-31".
-bracket_headings() { sed -i -E 's/^## ([0-9]+\.[0-9]+\.[0-9]+) \(([0-9-]+)\)$/## [\1] - \2/' CHANGELOG.md; }
-
-# The changelog section of an automatic release, run in that release's checkout.
-# FIXES holds one advisory per line: id, title, crate, old version, new version.
-# Empty when undoing.
+# The changelog section of an automatic release. FIXES holds one advisory per
+# line: id, title, crate, old version, new version. Empty when undoing.
 automatic_section() { # VERSION FIXES
-  bracket_headings
   echo "## [$1] - $(date -u +%F)"
   echo
   if [ ! -s "$2" ]; then

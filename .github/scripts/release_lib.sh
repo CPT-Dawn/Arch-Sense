@@ -3,8 +3,19 @@
 # What differs between repositories is in release_config.sh.
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# What most repositories have. release_config.sh sets the ones that differ.
+MANIFEST=Cargo.toml   # has the version, and its Cargo.lock is beside it
+OTHER_CRATES=()       # the Cargo.toml of crates that ship with a Cargo.lock of their own
+OTHER_TARGET=""       # the platform those are built for
+AUR_PACKAGES=()
+# Writes the version wherever else it is kept.
+# shellcheck disable=SC2329 # release_config.sh may replace it
+also_version() { :; } # DIR NEW
 # shellcheck source=release_config.sh
 source "$here/release_config.sh"
+# shellcheck disable=SC2034 # security_release.sh reads it
+LOCK=${MANIFEST%.toml}.lock
 
 # A runner has no git identity, and a merge needs one as much as a commit does.
 export GIT_AUTHOR_NAME='github-actions[bot]' GIT_COMMITTER_NAME='github-actions[bot]'
@@ -33,7 +44,7 @@ due() { echo $((($(made "$1") / 86400 + 7) * 86400)); } # BASE
 next_patch() { awk -F. '{ print $1 "." $2 "." $3 + 1 }' <<< "${1#v}"; }
 
 # The version in DIR's Cargo.toml.
-version_in() { sed -n '/^version = /{s/.*"\(.*\)".*/\1/p;q}' "$1/Cargo.toml"; }
+version_in() { sed -n '/^version = /{s/.*"\(.*\)".*/\1/p;q}' "$1/$MANIFEST"; }
 
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
 
@@ -49,11 +60,20 @@ compat() { awk -F. '{ if ($1 > 0) print $1; else if ($2 > 0) print "0." $2; else
 # What DIR's packages are built from, as "crate vX.Y.Z" lines. Dev-dependencies
 # and other platforms don't count.
 shipped_crates() {
-  local target
-  for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-    cargo tree --quiet --locked --manifest-path "$1/$SHIPPED_CRATE" --edges normal,build \
-      --target "$target" --prefix none | awk 'NF { print $1, $2 }' || exit 1
-  done | LC_ALL=C sort -u
+  local target crate
+  {
+    for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+      crates_of "$1/$SHIPPED_CRATE" "$target" || exit 1
+    done
+    for crate in "${OTHER_CRATES[@]}"; do
+      [ -f "$1/$crate" ] || continue # an older release may not have it
+      crates_of "$1/$crate" "$OTHER_TARGET" || exit 1
+    done
+  } | LC_ALL=C sort -u
+}
+crates_of() { # MANIFEST TARGET
+  cargo tree --quiet --locked --manifest-path "$1" --edges normal,build \
+    --target "$2" --prefix none | awk 'NF { print $1, $2 }'
 }
 
 # Whether HEAD would ship something that the release BASE doesn't.
@@ -127,16 +147,22 @@ missing_from() { # TAG
   done
 }
 
-# Commits release NEW of everything in DIR, a checkout of main.
-prepare_release() { # DIR NEW BASE
-  local dir=$1 new=$2 base=$3 direct updates
-  # The updated crates this project names itself, as "a 1.2.3, b 4.5.6".
-  direct=$(cargo metadata --no-deps --format-version 1 --manifest-path "$dir/Cargo.toml" |
+# The updated crates that DIR's MANIFEST names itself, as "a 1.2.3" lines.
+updated() { # DIR BASE MANIFEST
+  local dir=$1 base=$2 lock=${3%.toml}.lock direct name version
+  git cat-file -e "$base:$lock" 2> /dev/null || return 0 # the last release didn't have it
+  direct=$(cargo metadata --no-deps --format-version 1 --manifest-path "$dir/$3" |
     jq -r '.packages[].dependencies[] | select(.kind != "dev" and .path == null) | .name' | sort -u)
-  updates=$(LC_ALL=C comm -13 <(git show "$base:Cargo.lock" | locked) <(locked < "$dir/Cargo.lock") |
+  LC_ALL=C comm -13 <(git show "$base:$lock" | locked) <(locked < "$dir/$lock") |
     while IFS=@ read -r name version; do
       if grep -qxF "$name" <<< "$direct"; then echo "$name $version"; fi
-    done | listed)
+    done
+}
+
+# Commits release NEW of everything in DIR, a checkout of main.
+prepare_release() { # DIR NEW BASE
+  local dir=$1 new=$2 base=$3 updates manifest
+  updates=$(for manifest in "$MANIFEST" "${OTHER_CRATES[@]}"; do updated "$dir" "$base" "$manifest"; done | listed)
   echo "${updates:-indirect ones only}" > "$OUT/updates"
   take_unreleased "$dir/CHANGELOG.md" > "$OUT/unreleased.md"
   (cd "$dir" && prepared_section "$new" "$OUT/unreleased.md" "$OUT/updates") > "$OUT/section.md"
@@ -149,12 +175,13 @@ prepare_release() { # DIR NEW BASE
 set_version() {
   local dir=$1 new=$2 old file
   old=$(version_in "$dir")
-  sed -i "0,/^version = \"${old//./\\.}\"\$/s//version = \"$new\"/" "$dir/Cargo.toml"
-  cargo update --quiet --workspace --manifest-path "$dir/Cargo.toml"
+  sed -i "0,/^version = \"${old//./\\.}\"\$/s//version = \"$new\"/" "$dir/$MANIFEST"
+  cargo update --quiet --workspace --manifest-path "$dir/$MANIFEST"
   for file in "${VERSIONED_DOCS[@]}"; do
     [[ -f "$dir/$file" ]] || continue # an older release may not have it
     sed -i -E "s/(^|[^0-9.])${old//./\\.}\b/\1$new/g" "$dir/$file"
   done
+  also_version "$dir" "$new"
 }
 
 # The changelog section for VERSION, heading included.
