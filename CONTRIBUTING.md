@@ -15,7 +15,7 @@ cargo run --release -- --demo        # the full app on a simulated laptop
 
 ## Checks
 
-CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs these on every push and pull request; run them before you open one:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every push and pull request; run them before you open one:
 
 ```sh
 cargo fmt --check
@@ -63,6 +63,81 @@ That's how the USB HID support came to be: [ph16-71-rgb](https://github.com/Orde
 
 The Predator PH16-72's Jing-Mold `05af:666a` has an experimental Lighting Backend built from a decompiled Windows driver, not from captures. If you own one, change a few effects, colours and the direction in Arch-Sense, then post what the keyboard did and your `arch-sense doctor` output on [issue #3](https://github.com/CPT-Dawn/Arch-Sense/issues/3). A report that nothing lights up helps as much as one that everything works. [docs/hardware.md](docs/hardware.md#sunrex-usb-experimental) has the protocol.
 
-## Releasing
+## Releases
 
-Bump `version` in `Cargo.toml`, run `cargo update -p arch-sense`, bump `pkgver` in `packaging/aur/arch-sense/PKGBUILD`, and add the release to [CHANGELOG.md](CHANGELOG.md). Then tag `vX.Y.Z` and publish a GitHub release; [`release.yml`](.github/workflows/release.yml) pushes the AUR package.
+Releases go out by themselves. [`security-release.yml`](.github/workflows/security-release.yml) runs after every audit of `main`, daily at least, and releases the first of these that applies:
+
+| What | When | What is in it |
+| --- | --- | --- |
+| The last release has a known vulnerability, and `main` has the fix | The same day | The last release with only the vulnerable crates updated |
+| The last release is tagged, but GitHub or the AUR doesn't have it | In the next run | The same commit again |
+| `main` has a version that isn't tagged | At once. The owner merged the release pull request | `main` as it is |
+| Something else that ships has changed | Once the last release is a week old | All of `main` |
+
+Ordinary changes wait for a week so that AUR users get one update with all of them instead of one per merge. Changes to CI, docs and dev-dependencies never cause a release. `UNSHIPPED` in [`release_config.sh`](.github/scripts/release_config.sh) lists those paths.
+
+Every release goes through the same steps, one release at a time:
+
+1. The release is one commit with the new version and its [CHANGELOG.md](CHANGELOG.md) section. What you write under Unreleased becomes the section.
+2. That exact commit has to pass the tests, and the `arch-sense` package has to build, install on a clean Arch system and start there. If one of these fails, nothing is published and an issue asks for the owner. The next daily run tries again.
+3. Then [`release.yml`](.github/workflows/release.yml) tags the commit, publishes the source tarball with a build attestation, and updates the `arch-sense` AUR package, which builds from that tarball.
+4. [`bring_back.sh`](.github/scripts/bring_back.sh) merges the tag into `main`.
+
+When a run dies between two of these steps, the next one picks up there.
+
+The version follows the commits since the last release: a breaking change (`feat!:` or a `BREAKING CHANGE:` footer) makes it a major one, a `feat:` a minor one, anything else a patch.
+
+### What the install check can't show
+
+GitHub's runners have no Acer laptop. The check installs `arch-sense` next to the `linuwu-sense-dkms-git` that is on the AUR, and proves that the files land where they should, that the group and the state folder exist, that systemd and udev accept the unit and the rules, that the TUI draws and quits on the simulated laptop, that the Doctor runs, and that Boot Restore exits cleanly with nothing saved.
+
+It can't show any of these:
+
+- A fan, battery, Thermal Profile or keyboard control does what it says. The tests use fake hardware trees and a recording keyboard.
+- The udev rules give the group its access on a real device.
+- The kernel module loads, or works once loaded. It is only compiled.
+- Boot Restore works at boot.
+- The app behaves on a laptop where the hardware answers differently than the fake trees do.
+
+So a change to what is written to the hardware reaches users without anybody having seen it on a laptop, unless someone tries it before the merge. Say in the pull request whether you did.
+
+### The release pull request
+
+[`release-pr.yml`](.github/workflows/release-pr.yml) keeps a pull request open that shows the next ordinary release. Nobody has to merge it. Merging it releases that version the same day. If a security release or an undo takes that version number first, the pull request is opened again with the next one.
+
+A major version goes out only that way. An issue assigned to the owner links the pull request, and merging it is the whole approval. Until then security fixes still go out, and everything else waits.
+
+### Security fixes
+
+Only RustSec vulnerabilities in crates the packages contain count, and `deny.toml` can ignore one with a reason. The release takes the last one, changes those crates in `Cargo.lock` to what `main` uses, and bumps the patch version. The commit also takes `main`'s workflow files, because GitHub won't let a workflow push older ones. When the fix needs more than `Cargo.lock`, all of `main` is released that day instead. Each crate that can be fixed is, whatever the others need, and the release notes name what stays open.
+
+### When it stops
+
+An issue named "A release needs you" says why and what to do, and closes once the last release is on GitHub and in the AUR. It opens when a release fails, after three automatic releases in a week, when `main`'s dependencies have a vulnerability the last release doesn't, or when someone changed the release pull request by hand.
+
+```sh
+gh workflow disable security-release.yml                     # stop every automatic release (enable turns it back on)
+gh workflow run security-release.yml -f undo=v2.1.1          # ship that version again as the newest
+gh workflow run security-release.yml -f now=true             # release main without waiting for the week to end
+gh workflow run security-release.yml -f now=true -f dry_run=true   # build, test and install it, publish nothing
+```
+
+When an undo fails before it has published anything, an issue named "An undo needs you" says so. Nothing tries an undo again by itself and nothing closes that issue, so run the command again and close it.
+
+An undo also pauses automatic releases, security fixes included, until the release pull request is merged after it. Revert or pin what was bad on `main` before that.
+
+### By hand
+
+Disable `security-release.yml` first, or it releases the new version as soon as `main` has it. Then bump `Cargo.toml`, run `cargo update -p arch-sense`, set `pkgver` in `packaging/aur/arch-sense/PKGBUILD`, turn the Unreleased section into `## [X.Y.Z] - <date>`, and commit `chore(release): vX.Y.Z`. When CI is green:
+
+```sh
+git tag -s vX.Y.Z -m "Arch-Sense vX.Y.Z"
+git push origin vX.Y.Z
+gh release create vX.Y.Z --verify-tag --title "Arch-Sense vX.Y.Z" --notes-file NOTES.md
+```
+
+Publishing the release, not the tag, starts `release.yml`. Nothing has to be recorded on `main` afterwards: the PKGBUILD there says `SKIP` for the tarball, and `release.yml` puts the checksum in what it pushes to the AUR.
+
+### The kernel module package
+
+`linuwu-sense-dkms-git` has no releases. It takes upstream's latest commit whenever somebody builds it. [`aur-linuwu.yml`](.github/workflows/aur-linuwu.yml) builds it daily and after every change to [its files](packaging/aur/linuwu-sense-dkms-git), compiles the module for Arch's current kernel, and pushes the files to the AUR when they differ. It sets `pkgrel` by itself. When upstream or a new kernel breaks the build, the daily report opens an issue.

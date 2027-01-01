@@ -1,0 +1,153 @@
+name: linuwu-sense-dkms-git
+
+# Builds the linuwu-sense-dkms-git package, compiles the kernel module for Arch's
+# current kernel, and pushes the package to the AUR when its files in
+# packaging/aur/linuwu-sense-dkms-git differ from the AUR's.
+#
+# Daily too: the package takes upstream's latest commit at build time, so either
+# upstream or a new kernel can break it for users without a change here. A red
+# run on main opens an issue (report.yml).
+#
+# The module is compiled and never loaded: a runner has no Acer hardware.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/aur/linuwu-sense-dkms-git/**"
+      - ".github/scripts/linuwu_payload.sh"
+      - ".github/workflows/aur-linuwu.yml"
+  pull_request:
+    paths:
+      - "packaging/aur/linuwu-sense-dkms-git/**"
+      - ".github/scripts/linuwu_payload.sh"
+      - ".github/scripts/test_linuwu_payload.sh"
+      - ".github/workflows/aur-linuwu.yml"
+  schedule:
+    - cron: "13 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-linuwu-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build for Arch's current kernel
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    outputs:
+      changed: ${{ steps.payload.outputs.changed }}
+      version: ${{ steps.payload.outputs.version }}
+    steps:
+      - name: Install tooling and a kernel
+        run: |
+          pacman -Syu --noconfirm --needed git dkms linux linux-headers
+          useradd -m builder
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Script tests
+        run: |
+          chown -R builder:builder .
+          runuser -u builder -- env HOME=/home/builder .github/scripts/test_linuwu_payload.sh
+
+      - name: Package checks
+        run: runuser -u builder -- env HOME=/home/builder packaging/aur/linuwu-sense-dkms-git/tests/check.sh
+
+      - name: Build the package
+        run: |
+          work=/home/builder/work
+          runuser -u builder -- mkdir -p "$work/packages"
+          runuser -u builder -- cp -R packaging/aur/linuwu-sense-dkms-git "$work/build"
+          rm -r "$work/build/tests"
+          runuser -u builder -- cp -R "$work/build" "$work/payload"
+          cd "$work/build"
+          runuser -u builder -- env HOME=/home/builder PKGDEST="$work/packages" makepkg --nodeps --noconfirm
+          # It wrote the current pkgver.
+          cp PKGBUILD "$work/payload/PKGBUILD"
+
+      - name: Install it, which compiles the module
+        run: |
+          pacman -U --noconfirm /home/builder/work/packages/linuwu-sense-dkms-git-[0-9r]*.pkg.tar.*
+          dkms status
+          if ! grep -q '^linuwu-sense.*installed' <<< "$(dkms status)"; then
+            cat /var/lib/dkms/linuwu-sense/*/build/make.log || true
+            echo "::error::the module doesn't build for Arch's current kernel, so users on it lose their controls. Look for a fix upstream (0x7375646F/Linuwu-Sense) and carry it as a patch, like the PH16-71 one."
+            exit 1
+          fi
+          modinfo /usr/lib/modules/*/updates/dkms/linuwu_sense.ko*
+
+      - name: Compare with the AUR
+        id: payload
+        run: |
+          work=/home/builder/work
+          runuser -u builder -- env HOME=/home/builder git clone https://aur.archlinux.org/linuwu-sense-dkms-git.git "$work/aur"
+          runuser -u builder -- env HOME=/home/builder "$PWD/.github/scripts/linuwu_payload.sh" "$work/payload" "$work/aur" | tee -a "$GITHUB_OUTPUT"
+
+      - if: steps.payload.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aur-payload
+          path: /home/builder/work/payload/
+          include-hidden-files: true # .SRCINFO
+          if-no-files-found: error
+
+  # Runs nothing from the package, near the AUR key.
+  publish:
+    name: Publish to the AUR
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.changed == 'true'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install tooling
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur-payload
+          path: payload
+
+      - name: Configure SSH for the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          [[ -n "$AUR_SSH_PRIVATE_KEY" ]] || { echo "Repository secret AUR_SSH_PRIVATE_KEY is not set." >&2; exit 1; }
+          # ssh reads the passwd home (/root), not the $HOME Actions sets in containers.
+          mkdir -p /root/.ssh
+          if grep -q "BEGIN .*PRIVATE KEY" <<< "$AUR_SSH_PRIVATE_KEY"; then
+            printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > /root/.ssh/aur
+          else
+            printf '%s' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r\n' | base64 -d > /root/.ssh/aur
+          fi
+          chmod 600 /root/.ssh/aur
+          ssh-keygen -y -f /root/.ssh/aur > /dev/null || { echo "AUR_SSH_PRIVATE_KEY is not a valid private key." >&2; exit 1; }
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> /root/.ssh/known_hosts
+          printf 'Host aur.archlinux.org\n  User aur\n  IdentityFile /root/.ssh/aur\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' > /root/.ssh/config
+
+      - name: Push to the AUR
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          git config --global --add safe.directory '*'
+          git clone ssh://aur@aur.archlinux.org/linuwu-sense-dkms-git.git aur
+          cd aur
+          # The payload replaces every file but the AUR repository's own .gitignore.
+          git ls-files -z -- ':!.gitignore' | xargs -0 -r rm -f
+          cp -R ../payload/. .
+          git add -A
+          git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
+            commit -m "linuwu-sense-dkms-git: update to $VERSION"
+          git push origin HEAD:master

@@ -78,7 +78,9 @@ local_sources_match() {
 }
 pkgname=arch-sense
 check "local sources match their checksums" local_sources_match
-check "release tarball checksum is a sha256" grep -qE "^sha256sums=\('[0-9a-f]{64}'" "$here/PKGBUILD"
+# A checksum here could only be a past release's. prepare-aur-release.sh puts the
+# real one in and refuses to make an AUR payload without it.
+check "release tarball checksum is left to the release (SKIP)" grep -qE "^sha256sums=\('SKIP'" "$here/PKGBUILD"
 srcinfo="$(makepkg --printsrcinfo 2>/dev/null)"
 check "depends on linuwu-sense-dkms-git" grep -qx $'\tdepends = linuwu-sense-dkms-git' <<<"$srcinfo"
 

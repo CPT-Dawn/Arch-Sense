@@ -2,19 +2,19 @@
 
 What changed in each release. The full notes for every version are on [GitHub Releases](https://github.com/CPT-Dawn/Arch-Sense/releases).
 
-## 2.1.2 (2026-12-31)
+## [2.1.2] - 2026-12-31
 
 Static colours on four-zone keyboards now always reach every zone; no config, CLI or file-location changes.
 
 - **Four-Zone lighting:** when all four zones had the same static colour, some keyboards (reported on the Nitro AN515-45) kept the old colour of the last zone you changed. Arch-Sense now sets each zone's colour every time, also when you pick one colour for all zones. Thanks to Reynardd for the report and for finding the line (#43).
 
-## 2.1.1 (2026-12-14)
+## [2.1.1] - 2026-12-14
 
 A test fix so the AUR package builds again; the app itself is unchanged.
 
 - **Build:** the test that checks a hung `nvidia-smi` gets cleaned up looked for any process named `sleep 30` on the whole machine. When another program was sleeping for 30 seconds, `makepkg`'s check step failed and the package didn't install. The test now checks the exact process it started.
 
-## 2.1.0 (2026-12-14)
+## [2.1.0] - 2026-12-14
 
 An experimental Lighting Backend for the Predator PH16-72's keyboard; no config, CLI or file-location changes.
 
@@ -22,13 +22,13 @@ An experimental Lighting Backend for the Predator PH16-72's keyboard; no config,
 - **Permissions:** the udev rule lets the `arch-sense` group write the keyboard's hidraw nodes but not read them, so group members can't read keystrokes. The package re-triggers hidraw on install, so no reboot is needed.
 - **Unsupported keyboards:** the Jing-Mold per-key keyboards (`05af:766a` to `766e`) now get the "not supported yet" panel.
 
-## 2.0.3 (2026-11-18)
+## [2.0.3] - 2026-11-18
 
 One Doctor fix; no config, CLI or file-location changes.
 
 - **Doctor:** with `linuwu-sense-dkms-git` installed but no `linux-headers`, pacman's DKMS hook skips the build silently and DKMS never registers the module. The Doctor used to call Linuwu-Sense "not installed" and suggest reinstalling it; it now finds the source in `/usr/src`, says the kernel headers are missing and points to `sudo pacman -S linux-headers` (or `sudo dkms autoinstall` if the headers are there) (#37).
 
-## 2.0.2 (2026-11-09)
+## [2.0.2] - 2026-11-09
 
 Bug fixes; no config, CLI or file-location changes.
 
@@ -37,12 +37,12 @@ Bug fixes; no config, CLI or file-location changes.
 - **Terminal:** SIGTERM, SIGINT and SIGHUP quit cleanly and restore the terminal; `--demo` cleans up its temp folder (#31).
 - **Doctor:** Permissions checks the controls are writable (#33). Scrolling back up works after overscrolling (#34). An Acer with no DMI model name is no longer called unsupported (#29).
 
-## 2.0.1 (2026-10-28)
+## [2.0.1] - 2026-10-28
 
 - `arch-sense --demo`: the Doctor examines the simulated laptop, not your machine.
 - The README gained a demo GIF, a quick start and troubleshooting entries.
 
-## 2.0.0 (2026-10-28)
+## [2.0.0] - 2026-10-28
 
 A rewrite around one idea: if Linuwu-Sense supports your laptop, Arch-Sense does too.
 

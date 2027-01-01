@@ -1,0 +1,104 @@
+# Keeps a pull request open with what the next ordinary release will be:
+# dependency updates, fixes and features since the last release, with the
+# version and changelog done. security-release.yml releases the same by itself
+# once the last release is a week old. Merging the pull request releases it that
+# day. A major version goes out only that way, and an issue asks the owner for it
+# (CONTRIBUTING.md, "Releases").
+name: Release PR
+
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare the next release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write # ask the owner about a major version
+      actions: write # start the checks on the pull request
+      statuses: write # and report them (check_branch.sh)
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: /tmp/release
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli jq rust git-cliff
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Reads the history and lockfiles. No dependency's code runs.
+      - name: Commit the next release
+        id: prepare
+        run: |
+          git config --global --add safe.directory '*'
+          mkdir "$OUT"
+          # Without an open pull request, prepare it anew.
+          if [ -z "$(gh pr list --head release-next --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" ]; then
+            git update-ref -d refs/remotes/origin/release-next
+          fi
+          .github/scripts/release_pr.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        id: pr
+        env:
+          READY: ${{ steps.prepare.outputs.ready }}
+        run: |
+          # A fork can have a branch of this name too.
+          pr=$(gh pr list --head release-next --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          if [ "$READY" = wait ]; then exit 0; fi
+          if [ "$READY" = false ]; then
+            if [ -n "$pr" ]; then gh pr close "$pr" --comment "Nothing is waiting for a release any more."; fi
+            exit 0
+          fi
+          # Up to date already. Only the checks may be missing, when they failed
+          # or were cut short last time.
+          if [ "$READY" = current ]; then
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/release-next/status" --jq .total_count)" = 0 ]; then
+              .github/scripts/check_branch.sh release-next ci.yml deny.yml
+            fi
+            exit 0
+          fi
+          # Leave it alone once someone else has committed to it.
+          if author=$(git log -1 --format=%an origin/release-next 2> /dev/null) && [ "$author" != "github-actions[bot]" ]; then
+            echo "::warning::$author has changed release-next, so it was not replaced."
+            exit 0
+          fi
+          gh auth setup-git
+          git push --force origin release-next
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$(cat "$OUT/title")" --body-file "$OUT/body.md"
+          else
+            gh pr create --head release-next --base main --title "$(cat "$OUT/title")" --body-file "$OUT/body.md" --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi
+          .github/scripts/check_branch.sh release-next ci.yml deny.yml
+
+      # Merging is the owner's yes: the push starts cargo-deny, and after it
+      # security-release.yml, which finds the new version on main.
+      - name: Ask the owner about a major version
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        env:
+          MAJOR: ${{ steps.prepare.outputs.major }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          CHECKS: ${{ steps.pr.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/release_issues.sh ask

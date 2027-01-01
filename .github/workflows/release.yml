@@ -1,109 +1,319 @@
-name: Release to AUR
+name: Release
 
-# Publishing a GitHub release pushes the arch-sense package to the AUR.
+# Makes the source tarball, builds and installs the arch-sense package from it on
+# a clean Arch system, attaches it to the GitHub release, then pushes the very
+# package recipe that was tested to the AUR.
 #
-#   1. bump the checked-in PKGBUILD to the release tarball (pkgver + sha256)
-#   2. verify all checksums for real and regenerate .SRCINFO (makepkg --printsrcinfo)
-#   3. push PKGBUILD, .SRCINFO and the packaged files to the AUR as CPT_Dawn
+# security-release.yml calls it for every automatic release, with the commit to
+# build: there is no tag or release yet, and the publish job makes both.
+# Publishing a GitHub release by hand, for a signed tag, starts it too.
+# release-check.yml calls it with dry_run, which publishes nothing.
 #
-# It does not commit the bumped PKGBUILD back to main: main's ruleset requires CI
-# checks, and a personal repo's ruleset can't let GitHub Actions bypass them. The
-# release steps in AGENTS.md record the checksum on main by hand.
+# The linuwu-sense-dkms-git package has its own workflow, aur-linuwu.yml.
 #
-# Only arch-sense is published here. linuwu-sense-dkms-git is published by hand.
-#
-# Repository secret (Settings > Secrets and variables > Actions), set from
-# 1Password by `dots secrets sync` (.op/github.env):
+# Repository secret, set from 1Password by `dots secrets sync` (.op/github.env):
 #   AUR_SSH_PRIVATE_KEY   private half of the shared aur-ci SSH key, whose public half
 #                         is on the CPT_Dawn AUR account. Raw PEM/OpenSSH text, or the
 #                         same thing base64-encoded. No passphrase.
-#
-# Manual runs (workflow_dispatch) are dry runs unless "publish" is ticked: they
-# build and verify the payload but push nothing.
 
 on:
-    release:
-        types: [published]
-    workflow_dispatch:
-        inputs:
-            tag:
-                description: "Release tag (example: v2.0.0)"
-                required: true
-            publish:
-                description: "Actually push to the AUR (default: dry run)"
-                type: boolean
-                default: false
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish to the AUR again (example: v2.0.0)"
+        required: true
+      dry_run:
+        description: "Build and install it, but publish nothing"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: The version's tag (v1.2.3)
+        type: string
+        required: true
+      ref:
+        description: The commit an automatic release builds and tags
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: false
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
 
 permissions:
-    contents: read
+  contents: read
 
 concurrency:
-    group: aur-release
-    cancel-in-progress: false
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-    aur:
-        timeout-minutes: 10
-        runs-on: ubuntu-latest
-        container: archlinux:base-devel
+  # AUR users build from this file, and the PKGBUILD pins its checksum. GitHub's
+  # own archive of a tag exists only after the release, too late to test it.
+  source:
+    name: Source tarball
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Check tag matches Cargo.toml
+        run: |
+          version="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
+          [[ "v$version" == "$RELEASE_TAG" ]] || { echo "::error::tag $RELEASE_TAG doesn't match Cargo.toml's $version"; exit 1; }
+
+      # A published file never changes, so a run that finishes an earlier one has
+      # to use the tarball that is out already.
+      - name: Make the tarball, or take the published one
         env:
-            TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
-            PUBLISH: ${{ github.event_name == 'release' || inputs.publish }}
-        steps:
-            - name: Install tooling
-              run: |
-                  pacman -Syu --noconfirm --needed git openssh curl
-                  useradd -m builder
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="arch-sense-${RELEASE_TAG#v}.tar.gz"
+          mkdir dist
+          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[] | select(.tagName == env.RELEASE_TAG).tagName')
+          assets=""
+          if [[ -n "$published" ]]; then assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); fi
+          if grep -qxF "$name" <<< "$assets"; then
+            gh release download "$RELEASE_TAG" --pattern "$name" --dir dist
+          else
+            git archive --prefix="Arch-Sense-${RELEASE_TAG#v}/" HEAD | gzip -n > "dist/$name"
+          fi
+          cd dist
+          sha256sum "$name" | tee "$name.sha256"
 
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ env.TAG }}
-                  persist-credentials: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
 
-            - name: Build and verify the AUR payload
-              run: |
-                  chown -R builder:builder .
-                  runuser -u builder -- git config --global --add safe.directory "$PWD"
-                  mkdir -p /tmp/aur-payload && chown builder:builder /tmp/aur-payload
-                  runuser -u builder -- env HOME=/home/builder \
-                      .github/scripts/prepare-aur-release.sh "$TAG" /tmp/aur-payload
+  # The last gate before anything reaches users. GitHub's runners have no Acer
+  # hardware, so this proves that the package builds, installs and starts, and
+  # nothing about fans, keys or the kernel module at work (CONTRIBUTING.md, "Releases").
+  packages:
+    name: Install on clean Arch
+    needs: source
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install build tools, a kernel and a terminal
+        run: |
+          pacman -Syu --noconfirm --needed git cargo dkms libusb linux linux-headers tmux
+          useradd -m builder
+          git config --global --add safe.directory '*'
 
-            - name: Configure SSH for the AUR
-              if: env.PUBLISH == 'true'
-              env:
-                  AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-              run: |
-                  set -euo pipefail
-                  [[ -n "$AUR_SSH_PRIVATE_KEY" ]] || { echo "Repository secret AUR_SSH_PRIVATE_KEY is not set." >&2; exit 1; }
-                  mkdir -p ~/.ssh
-                  if grep -q "BEGIN .*PRIVATE KEY" <<<"$AUR_SSH_PRIVATE_KEY"; then
-                      printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' >~/.ssh/aur
-                  else
-                      printf '%s' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r\n' | base64 -d >~/.ssh/aur
-                  fi
-                  chmod 600 ~/.ssh/aur
-                  ssh-keygen -y -f ~/.ssh/aur >/dev/null || { echo "AUR_SSH_PRIVATE_KEY is not a valid private key." >&2; exit 1; }
-                  ssh-keyscan -t ed25519,rsa aur.archlinux.org >>~/.ssh/known_hosts
-                  # In a container job $HOME is /github/home, but ssh reads ~ from the passwd
-                  # entry (/root), so it never sees these files unless told where they are.
-                  printf 'Host aur.archlinux.org\n  User aur\n  IdentityFile %s/.ssh/aur\n  IdentitiesOnly yes\n  UserKnownHostsFile %s/.ssh/known_hosts\n  StrictHostKeyChecking yes\n' "$HOME" "$HOME" >~/.ssh/config
-                  echo "GIT_SSH_COMMAND=ssh -F $HOME/.ssh/config" >>"$GITHUB_ENV"
+      - name: Check out the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || env.RELEASE_TAG }}
+          persist-credentials: false
 
-            - name: Push to the AUR
-              if: env.PUBLISH == 'true'
-              run: |
-                  set -euo pipefail
-                  git clone ssh://aur@aur.archlinux.org/arch-sense.git /tmp/aur-repo
-                  cd /tmp/aur-repo
-                  # Replace the tracked package files with the payload (the AUR repo is flat).
-                  git ls-files -z | xargs -0 -r rm -f
-                  cp /tmp/aur-payload/. . -r
-                  git add -A
-                  if git diff --cached --quiet; then
-                      echo "AUR already up to date; nothing to push."
-                      exit 0
-                  fi
-                  pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD)
-                  git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
-                      commit -m "arch-sense: update to ${pkgver}"
-                  git push origin HEAD:master
+      # From the workflow's own commit: an older release doesn't have them.
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Make the AUR payload and build it
+        run: |
+          work=/home/builder/work
+          tarball="arch-sense-${RELEASE_TAG#v}.tar.gz"
+          mkdir -p "$work"/{release,payload,sources,packages}
+          cp -R Cargo.toml packaging "$work/release/"
+          cp -R .ci/.github/scripts "$work/scripts"
+          cp "dist/$tarball" "$work/sources/"
+          chown -R builder: "$work"
+          as_builder() { runuser -u builder -- env HOME=/home/builder "$@"; }
+          as_builder "$work/scripts/prepare-aur-release.sh" "$RELEASE_TAG" "$work/sources/$tarball" "$work/payload" "$work/release"
+          # Built in a copy, so that the payload holds only what the AUR gets.
+          as_builder cp -R "$work/payload" "$work/build"
+          cd "$work/build"
+          as_builder env SRCDEST="$work/sources" PKGDEST="$work/packages" makepkg --nodeps --noconfirm
+
+      # What users get with it: the package that is on the AUR right now.
+      - name: Build linuwu-sense-dkms-git from the AUR
+        run: |
+          work=/home/builder/work
+          runuser -u builder -- env HOME=/home/builder git clone https://aur.archlinux.org/linuwu-sense-dkms-git.git "$work/linuwu"
+          cd "$work/linuwu"
+          runuser -u builder -- env HOME=/home/builder PKGDEST="$work/packages" makepkg --nodeps --noconfirm
+
+      - name: Install and start
+        run: |
+          packages=/home/builder/work/packages
+          pacman -U --noconfirm "$packages"/linuwu-sense-dkms-git-[0-9r]*.pkg.tar.* "$packages/arch-sense-${RELEASE_TAG#v}"-*.pkg.tar.*
+          .ci/.github/scripts/start_installed.sh "${RELEASE_TAG#v}"
+          # Says nothing about this release: every user of this kernel has it
+          # already. aur-linuwu.yml fails on it, and tells the owner.
+          modules=$(dkms status)
+          echo "$modules"
+          grep -q '^linuwu-sense.*installed' <<< "$modules" || echo "::warning::linuwu-sense-dkms-git doesn't build for Arch's current kernel."
+          pacman -R --noconfirm arch-sense
+          [[ ! -e /usr/bin/arch-sense ]]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aur-payload
+          path: /home/builder/work/payload/
+          include-hidden-files: true # .SRCINFO
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: packages
+    if: ${{ !inputs.dry_run }}
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # sign the build provenance attestation
+      attestations: write
+    steps:
+      - if: inputs.ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci
+          fetch-depth: 0 # every tag
+          persist-credentials: false
+
+      - name: Check that this is still the next release
+        if: inputs.ref
+        working-directory: .ci
+        env:
+          REF: ${{ inputs.ref }}
+        run: .github/scripts/security_release.sh may-publish "$RELEASE_TAG" "$REF"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - if: inputs.ref
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-plan
+          path: plan
+
+      # A release made by hand brings its tag. An automatic one gets it here, now
+      # that everything above has passed. A tag made with this token starts nothing.
+      - name: Tag the automatic release
+        if: inputs.ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          # On a re-run the tag may be there already.
+          have=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2> /dev/null) || have=""
+          if [[ "$have" == "$REF" ]]; then exit 0; fi
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$RELEASE_TAG" -F message=@plan/tag.txt \
+            -f object="$REF" -f type=commit -f 'tagger[name]=github-actions[bot]' \
+            -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag" --silent
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          sha256sum -c ./*.sha256
+          # gh publishes a release only once every file is attached, and published
+          # files never change: the PKGBUILD pins the tarball's checksum.
+          draft=$(gh release list --limit 100 --json tagName,isDraft --jq '.[] | select(.tagName == env.RELEASE_TAG).isDraft')
+          if [[ "$draft" == false ]]; then
+            # By hand, or finished by an earlier run.
+            assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            for file in *; do
+              grep -qxF "$file" <<< "$assets" || gh release upload "$RELEASE_TAG" "$file"
+            done
+            exit 0
+          fi
+          if [[ "$draft" == true ]]; then gh release delete "$RELEASE_TAG" --yes; fi
+          # One made with this token doesn't start this workflow again.
+          gh release create "$RELEASE_TAG" ./* --verify-tag \
+            --title "Arch-Sense $RELEASE_TAG" --notes-file ../plan/notes.md
+
+  # Runs nothing from the release, near the AUR key.
+  aur:
+    name: Publish arch-sense to the AUR
+    needs: publish
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install tooling
+        run: pacman -Syu --noconfirm --needed git openssh
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aur-payload
+          path: payload
+
+      - name: Configure SSH for the AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          [[ -n "$AUR_SSH_PRIVATE_KEY" ]] || { echo "Repository secret AUR_SSH_PRIVATE_KEY is not set." >&2; exit 1; }
+          # ssh reads the passwd home (/root), not the $HOME Actions sets in containers.
+          mkdir -p /root/.ssh
+          if grep -q "BEGIN .*PRIVATE KEY" <<< "$AUR_SSH_PRIVATE_KEY"; then
+            printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > /root/.ssh/aur
+          else
+            printf '%s' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r\n' | base64 -d > /root/.ssh/aur
+          fi
+          chmod 600 /root/.ssh/aur
+          ssh-keygen -y -f /root/.ssh/aur > /dev/null || { echo "AUR_SSH_PRIVATE_KEY is not a valid private key." >&2; exit 1; }
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> /root/.ssh/known_hosts
+          printf 'Host aur.archlinux.org\n  User aur\n  IdentityFile /root/.ssh/aur\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' > /root/.ssh/config
+
+      - name: Push to the AUR
+        env:
+          HOW: ${{ inputs.ref && ' (automatic release)' || '' }}
+        run: |
+          git config --global --add safe.directory '*'
+          git clone ssh://aur@aur.archlinux.org/arch-sense.git aur
+          .github/scripts/security_release.sh may-replace aur "${RELEASE_TAG#v}"
+          cd aur
+          # Replace the tracked package files with the payload (the AUR repo is flat).
+          git ls-files -z | xargs -0 -r rm -f
+          cp -R ../payload/. .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "AUR already up to date; nothing to push."
+            exit 0
+          fi
+          git -c user.name="CPT_Dawn" -c user.email="ping@cptdawn.dev" \
+            commit -m "arch-sense: update to ${RELEASE_TAG#v}$HOW"
+          git push origin HEAD:master

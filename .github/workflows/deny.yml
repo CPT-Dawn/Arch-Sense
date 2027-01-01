@@ -40,7 +40,8 @@ jobs:
   # The daily run (or a manual one) on main tries to fix what it found: it
   # moves each flagged crate to a version Cargo.toml already allows, and opens
   # a PR that merges itself once the checks pass. The run stays red when no
-  # such version exists, or when the fix fails CI. No release is made.
+  # such version exists, or when the fix fails CI. Once it is on main,
+  # security-release.yml ships it.
   repair:
     name: Look for an advisory fix
     needs: deny
@@ -93,11 +94,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      # GITHUB_TOKEN's PRs start no CI, and a PR ignores the checks of a run
-      # started by hand. So this job starts CI on the fix, waits for it, and
-      # reports each job that passed as a commit status.
-      actions: write
-      statuses: write
+      actions: write # start the checks on the PR
+      statuses: write # and report them (check_branch.sh)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -110,7 +108,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          WORKFLOWS: check.yml deny.yml
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -118,29 +115,11 @@ jobs:
           git apply --index "$RUNNER_TEMP/advisory-fix.patch"
           git commit -m "fix(deps): patch what the daily audit found"
           git push --force origin advisory-fix
-          sha=$(git rev-parse HEAD)
-          if [ -z "$(gh pr list --head advisory-fix --state open --json number --jq '.[].number')" ]; then
+          if [ -z "$(gh pr list --head advisory-fix --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" ]; then
             gh pr create --head advisory-fix --base main \
               --title "fix(deps): patch what the daily audit found" \
               --body "\`cargo update\` for the advisories in $RUN_URL. It merges itself once the checks pass."
           fi
 
-          for workflow in $WORKFLOWS; do
-            gh workflow run "$workflow" --ref advisory-fix
-            id=""
-            for _ in $(seq 30); do
-              id=$(gh run list --workflow "$workflow" --commit "$sha" --event workflow_dispatch --json databaseId --jq '.[0].databaseId // ""')
-              [ -z "$id" ] || break
-              sleep 4
-            done
-            [ -n "$id" ] || { echo "::error::$workflow did not start"; exit 1; }
-            gh run watch "$id" --exit-status --interval 30 > /dev/null
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --paginate \
-              --jq '.jobs[] | select(.conclusion == "success") | [.name, .html_url] | @tsv' |
-              while IFS=$'\t' read -r job url; do
-                gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" --silent \
-                  -f state=success -f context="$job" -f target_url="$url"
-              done
-          done
-
+          .github/scripts/check_branch.sh advisory-fix ci.yml deny.yml
           gh pr merge advisory-fix --auto --squash

@@ -1,0 +1,205 @@
+# Releases by itself, to GitHub and the AUR:
+# - a security fix, the day main has it: when the last release contains a crate
+#   with a known vulnerability (RustSec), the next patch version is the last
+#   release plus the fixed crates, never anything else that is unreleased;
+# - everything else on main, once the last release is a week old;
+# - main as it is, when the owner merges the release pull request (release-pr.yml).
+#   That is how a major version goes out: it never does without that merge.
+#
+# Before anything is published, the release commit passes the tests, and its
+# packages are installed and started on a clean Arch system. An issue says when
+# a security fix shipped, or when a release needs the owner.
+#
+# A run that dies halfway is finished by the next one.
+#
+# Stop it:  gh workflow disable security-release.yml
+# Undo:     gh workflow run security-release.yml -f undo=v2.1.1
+#           ships that version again under a newer number, then pauses.
+# Now:      gh workflow run security-release.yml -f now=true
+# More in CONTRIBUTING.md, "Releases".
+name: Automatic release
+
+on:
+  # cargo-deny runs daily and on every push to main. By the time it ends, its
+  # own fix, if it made one, is on main.
+  workflow_run:
+    workflows: [cargo-deny]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      undo:
+        description: "Ship this older release again as the newest version (example: v2.1.1)"
+        default: ""
+      now:
+        description: "Release what is on main without waiting for the week to end"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build, test and install the release, but publish nothing (works on any branch)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time, whatever kind of release, and never cut short halfway through
+# publishing. Every run waits its turn: by default a newer one would replace it,
+# and an undo could get lost.
+concurrency:
+  group: security-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    name: Plan
+    # A pull request's branch can be called main too.
+    if: (github.ref == 'refs/heads/main' || inputs.dry_run) && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the release commit to a branch of its own
+      pull-requests: read # who merged the release pull request
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      kind: ${{ steps.plan.outputs.kind }}
+      finish: ${{ steps.plan.outputs.finish }}
+      base: ${{ steps.plan.outputs.base }}
+      reason: ${{ steps.plan.outputs.reason }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli jq rust cargo-deny git-cliff
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }} # as it is now, not when the run was queued
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Reads lockfiles and the advisory database. No dependency's code runs.
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNDO: ${{ inputs.undo }}
+          NOW: ${{ inputs.now || false }}
+          OUT: ${{ github.workspace }}/release-plan
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config --global --add safe.directory '*'
+          mkdir "$OUT"
+          if [ -n "$UNDO" ]; then set -- undo "$UNDO"; else set -- plan; fi
+          .github/scripts/security_release.sh "$@" | tee -a "$GITHUB_OUTPUT"
+          if [ -f "$OUT/notes.md" ]; then cat "$OUT/notes.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Let the other jobs fetch the release commit
+        if: steps.plan.outputs.action == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          gh auth setup-git
+          .github/scripts/security_release.sh carry "$SHA"
+
+      - if: steps.plan.outputs.action == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-plan
+          path: |
+            release-plan/notes.md
+            release-plan/tag.txt
+          if-no-files-found: error
+
+  tests:
+    name: Tests
+    needs: plan
+    if: needs.plan.outputs.action == 'release'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      # A security fix goes out on a release that passed the lints of its day, and
+      # so did a release that is only being finished.
+      lint: ${{ needs.plan.outputs.kind == 'ordinary' && needs.plan.outputs.finish != 'true' }}
+
+  # The same builds as a release made by hand. It makes the tag itself, once the
+  # packages have been installed and started.
+  release:
+    name: Release
+    needs: [plan, tests]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      ref: ${{ needs.plan.outputs.sha }}
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+
+  # The release isn't a commit of main. This merges it in, so that main has the
+  # new version number, changelog entry and tag. main's own code doesn't change.
+  merge-back:
+    name: Bring the release back to main
+    needs: [plan, release]
+    # Also when only the AUR push failed: the tag exists by then.
+    if: ${{ !cancelled() && contains(fromJSON('["release", "merge-back"]'), needs.plan.outputs.action) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start the checks on the pull request
+      statuses: write # and report them (check_branch.sh)
+    env:
+      DRY_RUN: ${{ inputs.dry_run || false }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }} # main, or the branch of a dry run
+          fetch-depth: 0
+
+      - name: Merge the tag into main through a pull request
+        run: .github/scripts/bring_back.sh "$TAG"
+
+  report:
+    name: Tell the maintainer
+    needs: [plan, tests, release, merge-back]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UNDO: ${{ inputs.undo }}
+          PLAN: ${{ needs.plan.result }}
+          ACTION: ${{ needs.plan.outputs.action }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          REASON: ${{ needs.plan.outputs.reason }}
+          BASE: ${{ needs.plan.outputs.base }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE: ${{ needs.release.result }}
+          MERGE_BACK: ${{ needs.merge-back.result }}
+        run: .github/scripts/release_issues.sh report

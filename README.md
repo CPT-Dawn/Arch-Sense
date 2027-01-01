@@ -10,7 +10,7 @@ Thermal profiles, fans, battery care and keyboard RGB for Acer Predator and Nitr
 One AUR package, no sudo, and only the controls your laptop actually has.
 
 [![Release](https://img.shields.io/github/v/release/CPT-Dawn/Arch-Sense?style=flat-square)](https://github.com/CPT-Dawn/Arch-Sense/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/CPT-Dawn/Arch-Sense/check.yml?branch=main&style=flat-square&label=CI)](https://github.com/CPT-Dawn/Arch-Sense/actions/workflows/check.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/CPT-Dawn/Arch-Sense/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/CPT-Dawn/Arch-Sense/actions/workflows/ci.yml)
 [![AUR](https://img.shields.io/aur/version/arch-sense?style=flat-square&logo=archlinux&logoColor=white&color=1793d1)](https://aur.archlinux.org/packages/arch-sense)
 [![License](https://img.shields.io/github/license/CPT-Dawn/Arch-Sense?style=flat-square)](LICENSE)
 
