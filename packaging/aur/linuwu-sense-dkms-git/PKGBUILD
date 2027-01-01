@@ -74,3 +74,4 @@ package() {
   install -Dm644 "$_pkgname/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 # trial
+# x

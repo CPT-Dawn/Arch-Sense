@@ -166,7 +166,7 @@ jobs:
     name: Publish to the AUR
     needs: build
     if: github.event_name == 'workflow_dispatch' && needs.build.outputs.changed == 'true'
-    environment: trial
+    environment: hardware-release
     timeout-minutes: 10
     runs-on: ubuntu-latest
     container: archlinux:base-devel
