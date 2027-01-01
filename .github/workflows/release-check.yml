@@ -46,7 +46,7 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           cd .github/scripts
-          shellcheck -x release_lib.sh security_release.sh release_pr.sh release_issues.sh bring_back.sh check_branch.sh start_installed.sh test_release_scripts.sh test_release_config.sh test_ask_first.sh bump-pkgbuild.sh prepare-aur-release.sh test_bump_pkgbuild.sh linuwu_payload.sh test_linuwu_payload.sh
+          shellcheck -x release_lib.sh security_release.sh release_pr.sh release_issues.sh bring_back.sh check_branch.sh start_installed.sh test_release_scripts.sh test_release_config.sh test_ask_first.sh bump-pkgbuild.sh prepare-aur-release.sh test_bump_pkgbuild.sh linuwu_payload.sh test_linuwu_payload.sh pin_linuwu.sh test_pin_linuwu.sh release_tarball.sh test_release_tarball.sh
 
       - name: Test
         run: .github/scripts/test_release_scripts.sh
@@ -54,6 +54,9 @@ jobs:
       # The tests above have a config of their own.
       - name: Test this repository's own config
         run: .github/scripts/test_release_config.sh
+
+      - name: Test the source tarball's script
+        run: .github/scripts/test_release_tarball.sh
 
       - name: Plan against the last release
         env:

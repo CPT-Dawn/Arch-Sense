@@ -92,12 +92,14 @@ recipe() { # REVISION:PATH
       -e '  "$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz"'
 }
 
-# Cargo.toml without its version numbers: the package's own and those of its
-# dependencies. Cargo.lock says which version of a hardware crate ships.
+# Cargo.toml without its dev-dependencies, which never ship, and without its
+# version numbers: the package's own and those of its dependencies. Cargo.lock
+# says which version of a hardware crate ships.
 manifest() { # REVISION:PATH
   git show "$1" | awk '
     /^[[:space:]]*#/ { next }
     /^\[/ { section = $0 }
+    section ~ /dev-dependencies[].]/ { next }
     section == "[package]" { sub(/^version = "[^"]*"$/, "version") }
     section ~ /dependencies[].]/ {
       if (/^[A-Za-z0-9_-]+ = "[^"]*"$/) sub(/"[^"]*"/, "")

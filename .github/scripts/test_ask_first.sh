@@ -241,6 +241,8 @@ for file in src/ui/cards.rs src/theme.rs README.md docs/usage.md tests/cli.rs .g
   check "a change to $file goes out by itself" goes_out touched "$file"
 done
 check "another serde version goes out by itself" goes_out bumped serde
+check "a new dev-dependency goes out by itself" goes_out appended $'[dev-dependencies]\nproptest = "1"'
+check "but not what follows it" waits Cargo.toml appended $'[dev-dependencies]\nproptest = "1"\n\n[patch.crates-io]\nrusb = { path = "docs/rusb" }'
 check "new version numbers in Cargo.toml go out by themselves" goes_out bumped_manifest
 check "a new version number alone goes out by itself" goes_out released
 check "and a PKGBUILD with the tarball's checksum" goes_out prefilled

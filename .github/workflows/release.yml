@@ -77,24 +77,20 @@ jobs:
           version="$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)"
           [[ "v$version" == "$RELEASE_TAG" ]] || { echo "::error::tag $RELEASE_TAG doesn't match Cargo.toml's $version"; exit 1; }
 
-      # A published file never changes, so a run that finishes an earlier one has
-      # to use the tarball that is out already.
+      # From the workflow's own commit: an older release doesn't have it.
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # A rehearsal packs the commit it runs on, also when its version is out.
       - name: Make the tarball, or take the published one
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          name="arch-sense-${RELEASE_TAG#v}.tar.gz"
-          mkdir dist
-          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[] | select(.tagName == env.RELEASE_TAG).tagName')
-          assets=""
-          if [[ -n "$published" ]]; then assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); fi
-          if grep -qxF "$name" <<< "$assets"; then
-            gh release download "$RELEASE_TAG" --pattern "$name" --dir dist
-          else
-            git archive --prefix="Arch-Sense-${RELEASE_TAG#v}/" HEAD | gzip -n > "dist/$name"
-          fi
-          cd dist
-          sha256sum "$name" | tee "$name.sha256"
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: .ci/.github/scripts/release_tarball.sh "$RELEASE_TAG" dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
