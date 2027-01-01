@@ -10,7 +10,7 @@ BUILD_WORKFLOW=release.yml
 AUR_PACKAGES=(arch-sense)
 VERSIONED_DOCS=(packaging/aur/arch-sense/PKGBUILD)
 # Changes to these never reach the arch-sense package.
-UNSHIPPED=(.github .op docs assets demo '*.md' deny.toml packaging/check.sh packaging/aur/arch-sense/check.sh packaging/aur/arch-sense/.gitignore packaging/aur/linuwu-sense-dkms-git)
+UNSHIPPED=(.github .op .gitignore LICENSE tests docs assets demo '*.md' deny.toml packaging/check.sh packaging/aur/arch-sense/check.sh packaging/aur/arch-sense/.gitignore packaging/aur/linuwu-sense-dkms-git)
 KEEP_UNRELEASED=no
 
 release_subject() { echo "chore(release): v$1"; }
@@ -49,3 +49,38 @@ link_changelog() { :; } # FILE NEW PREVIOUS
 # and 1 for no, and anything else stops the release. BASE is the last release,
 # HEAD is main. Arch-Sense has no such rule.
 also_major() { false; } # BASE
+
+# A release that changes what Arch-Sense does to the hardware waits for the
+# owner, because no check here runs on a laptop. Everything that ships counts,
+# new files too, except these: they only draw or hold text. test_ask_first.sh
+# fails when one of them writes, opens or runs anything.
+HARMLESS=(src/ui src/theme.rs src/constants.rs)
+# The crates that talk to the hardware, and the direct dependencies that don't.
+# test_ask_first.sh fails on a dependency that is in neither.
+HARDWARE_CRATES=(rusb libusb1-sys)
+OTHER_DEPENDENCIES=(anyhow clap crossterm ratatui serde serde_json tempfile signal-hook)
+
+# Prints why HEAD needs the owner's yes although it isn't a major version, and
+# nothing when it doesn't. BASE is the last release.
+ask_first() { # BASE
+  local base=$1 pkgbuild=packaging/aur/arch-sense/PKGBUILD path changed crates paths=(.)
+  for path in "${UNSHIPPED[@]}" "${HARMLESS[@]}" Cargo.toml Cargo.lock "$pkgbuild"; do
+    paths+=(":(exclude,glob)$path" ":(exclude,glob)$path/**")
+  done
+  changed=$(
+    # A file that moves counts at both places.
+    git diff --name-only --no-renames "$base" HEAD -- "${paths[@]}"
+    if [ "$(recipe "$base:$pkgbuild")" != "$(recipe "HEAD:$pkgbuild")" ]; then echo "$pkgbuild"; fi
+    crates=$(IFS='|'; echo "${HARDWARE_CRATES[*]}")
+    LC_ALL=C comm -3 <(git show "$base:Cargo.lock" | locked) <(git show HEAD:Cargo.lock | locked) |
+      tr -d '\t' | sed -nE "s/^($crates)@.*/the crate \1/p"
+  )
+  [ -n "$changed" ] || return 0
+  echo "It changes code that controls the laptop's hardware, or the files that give it access ($(listed <<< "$changed")), and no check ran that on a laptop."
+}
+
+# A PKGBUILD without what every release changes: the version, the tarball and its
+# checksum. The other checksums change with their files, which count themselves.
+recipe() { # REVISION:PATH
+  git show "$1" | sed -E "/^#/d; /^pkg(ver|rel)=/d; /^sha256sums=\(/,/\)/d; /^  \"[$]pkgname-[$]pkgver\.tar\.gz::/d"
+}
