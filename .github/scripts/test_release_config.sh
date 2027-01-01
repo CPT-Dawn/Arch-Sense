@@ -61,8 +61,8 @@ check "an ordinary release sets the version" test "$(version_in "$tree")" = 99.0
 check "has a changelog section" test "$(changelog_section "$tree/CHANGELOG.md" 99.0.0 | wc -l)" -gt 2
 check "and a link if this changelog keeps them" test "$(links "$tree")" = "$((before == 0 ? 0 : before + 1))"
 check "the lockfile fits" cargo metadata --locked --format-version 1 --manifest-path "$tree/Cargo.toml"
-check "the version, the changelog and VERSIONED_DOCS are all it changes" diff \
-  <(printf '%s\n' CHANGELOG.md Cargo.lock Cargo.toml "${VERSIONED_DOCS[@]}" | sort) <(git -C "$tree" diff --name-only HEAD^ | sort)
+check "the version, the changelog and VERSIONED_DOCS are all it changes" test \
+  "$(printf '%s\n' CHANGELOG.md Cargo.lock Cargo.toml "${VERSIONED_DOCS[@]}" | sort)" = "$(git -C "$tree" diff --name-only HEAD^ | sort)"
 for file in "${VERSIONED_DOCS[@]}"; do
   check "$file has the new version" grep -qF 99.0.0 "$tree/$file"
   check "and not the old one" lacks "$(cat "$tree/$file")" "$mine"
