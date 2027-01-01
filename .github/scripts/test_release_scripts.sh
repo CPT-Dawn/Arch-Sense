@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Tests security_release.sh, release_pr.sh, bring_back.sh and release_issues.sh on a scratch
-# project: what gets released, what doesn't, what main looks like afterwards, and
-# what the owner is told. Needs cargo, jq
-# and crates.io. The advisories are made up (a stand-in cargo-deny).
+# Tests the release scripts on a scratch project: what gets released, what
+# doesn't, what main looks like afterwards, and what the owner is told. Needs
+# cargo, jq and crates.io. The advisories are made up (a stand-in cargo-deny), and
+# so is GitHub.
 #
 #   test_release_scripts.sh
 set -euo pipefail
@@ -32,7 +32,8 @@ refute() { # DESCRIPTION COMMAND...
 
 # Stands in for GitHub. Everything tagged is published, unless ON_GITHUB says
 # what is. Who merged the pull request of commit MERGED_COMMIT is in MERGED_*.
-# ISSUE is open, opened by ISSUE_BY. What would be written goes to WROTE.
+# ISSUE is open, opened by ISSUE_BY. NO_PR says that only a fork has a pull
+# request. What would be written goes to WROTE.
 mkdir "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -42,7 +43,9 @@ case "$1 $2" in
   "release list") if [ "${ON_GITHUB-all}" = all ]; then git tag; else echo "$ON_GITHUB"; fi | jq -R '{tagName: .}' | jq -s . | filter ;;
   "release view") echo "The notes." ;;
   "issue list") jq -n --arg title "${ISSUE:-}" --arg by "${ISSUE_BY:-app/github-actions}" '[{number: 5, title: $title, author: {login: $by}}]' | filter ;;
-  "pr list") echo '[{"number": 8, "url": "theirs", "isCrossRepository": true}, {"number": 9, "url": "ours", "isCrossRepository": false}]' | filter ;;
+  "pr list") echo '[{"number": 8, "url": "theirs", "isCrossRepository": true}, {"number": 9, "url": "ours", "isCrossRepository": false}]' |
+    jq --arg none "${NO_PR:-}" 'map(select($none == "" or .isCrossRepository))' | filter ;;
+  "pr create" | "pr edit" | "pr close") echo "$*" >> "$WROTE" ;;
   "pr merge") echo "$*" >> "$WROTE"; [ "${STAYS_OPEN:-}" ] || git push --quiet origin release-back:main ;;
   "pr view") jq -n --arg state "$([ "${STAYS_OPEN:-}" ] && echo OPEN || echo MERGED)" '{state: $state}' | filter ;;
   api\ */git/matching-refs/*) git for-each-ref --format='{"ref": "%(refname)"}' "refs/tags/${2##*/}*" | jq -s . | filter ;;
@@ -317,11 +320,12 @@ BAD_LICENSE=1 run security_release.sh plan
 check "a license cargo-deny refuses does" says action hold
 git checkout --quiet -b theirs
 echo more >> src/main.rs
-git -c user.name=someone commit --quiet -am "by hand"
+git -c user.name=someone -c user.email=ping@cptdawn.dev commit --quiet -am "by hand"
 git update-ref refs/remotes/origin/release-next theirs
 git switch --quiet main
 run security_release.sh plan
 check "a release pull request changed by hand isn't passed over" says action hold
+check "and the reason says by whom" because "someone has changed the release pull request"
 
 project
 git reset --quiet --hard v1.0.0
@@ -329,6 +333,7 @@ cargo update --quiet -p itoa --precise 1.0.10
 sed -i 's/^\[dependencies\]$/[dev-dependencies]/' Cargo.toml
 git commit --quiet -am "test: itoa is for tests"
 sed -i '0,/^version = "1.0.0"/s//version = "1.0.1"/' Cargo.toml
+sed -i 's/^## \[1.0.0\]/## [1.0.1] - now\n\n- Tests.\n\n&/' CHANGELOG.md
 cargo update --quiet --workspace
 git commit --quiet -am "chore(release): v1.0.1"
 GIT_COMMITTER_DATE=$RELEASED git tag -a v1.0.1 -m "Scratch 1.0.1"
@@ -336,6 +341,40 @@ cargo update --quiet -p itoa --precise 1.0.11
 git commit --quiet -am "fix(deps): update itoa"
 run security_release.sh plan
 check "an update of a dev-dependency releases nothing" says reason "nothing that ships has changed since v1.0.1"
+sed -i 's/^itoa = "1"/itoa = "1.0.9"/' Cargo.toml
+printf '\n# For the tests.\n[target."cfg(unix)".dev-dependencies]\ncfg-if = "1"\n\n[dev-dependencies.ryu]\nversion = "1"\n' >> Cargo.toml
+cargo update --quiet --workspace
+git commit --quiet -am "test: more crates for the tests"
+run security_release.sh plan
+check "nor does another dev-dependency in Cargo.toml" says reason "nothing that ships has changed since v1.0.1"
+run release_pr.sh
+check "which gets no release pull request" says ready false
+printf '\n[workspace.dependencies]\nfnv = { version = "1", default-features = false }\n' >> Cargo.toml
+sed -i 's/^\[dev-dependencies\]$/&\nfnv.workspace = true/' Cargo.toml
+cargo update --quiet --workspace
+git commit --quiet -am "test: fnv from the workspace"
+run security_release.sh plan
+check "nor one that the workspace names" says reason "nothing that ships has changed since v1.0.1"
+tests_only=$(git rev-parse HEAD)
+ships() { # DESCRIPTION
+  git commit --quiet -am "fix: $1"
+  run security_release.sh plan
+  check "$1 in Cargo.toml is released" says tag v1.0.2
+  git reset --quiet --hard "$tests_only"
+}
+printf '\n[profile.release]\nopt-level = 3\n' >> Cargo.toml
+ships "a build setting"
+sed -i 's/^\[dev-dependencies\]$/[dependencies]\nfnv.workspace = true\n\n&/' Cargo.toml
+git commit --quiet -am "fix: ship fnv"
+sed -i '0,/^version = "1.0.1"/s//version = "1.0.2"/' Cargo.toml
+sed -i 's/^## \[1.0.1\]/## [1.0.2] - now\n\n- Fnv.\n\n&/' CHANGELOG.md
+cargo update --quiet --workspace
+git commit --quiet -am "chore(release): v1.0.2"
+GIT_COMMITTER_DATE=$RELEASED git tag -a v1.0.2 -m "Scratch 1.0.2"
+sed -i 's/, default-features = false//' Cargo.toml
+git commit --quiet -am "fix: fnv with its features"
+run security_release.sh plan
+check "a shipped crate's feature that the workspace names is released" says tag v1.0.3
 
 # Major versions.
 for message in "feat!: new config" "fix(api)!: new config" "feat: new config
@@ -788,6 +827,99 @@ git commit --quiet -am "fix(deps): update itoa"
 run security_release.sh plan
 check "a crate only its dependencies name isn't" test "$(cat "$work/plan/updates")" = "indirect ones only"
 
+# The checks on a branch that a workflow pushed, by the real check_branch.sh.
+# GitHub starts run N for the Nth request. FAILS is the workflow that fails, CUT
+# the status that can't be written, MOVED the commit a run is on instead.
+mkdir "$work/checks"
+cat > "$work/checks/gh" <<'STUB'
+#!/usr/bin/env bash
+args=("$@")
+filter() { jq -r "${args[-1]}"; }
+state=$CHECKS_STATE
+case "$1 $2" in
+  "run list") jq -nR '[inputs | {databaseId: input_line_number}]' "$state/runs" | filter ;;
+  "workflow run") echo "$3" >> "$state/runs" ;;
+  "run watch") echo "$3" >> "$state/watched"; [ "$(sed -n "$3p" "$state/runs")" != "${FAILS:-}" ] ;;
+  api\ */dispatches) echo "${2%/dispatches}" | sed 's|.*/||' >> "$state/runs"; jq -n --argjson id "$(wc -l < "$state/runs")" '{workflow_run_id: $id}' | filter ;;
+  api\ */jobs) jq -n --arg of "$(basename "$(sed -n "$(basename "${2%/jobs}")p" "$state/runs")" .yml)" \
+    '{jobs: [{name: "\($of) tests", conclusion: "success", html_url: "url"}, {name: "\($of) extra", conclusion: "skipped", html_url: "url"}]}' | filter ;;
+  api\ */actions/runs/*) jq -n --arg sha "${MOVED:-abc}" '{head_sha: $sha}' | filter ;;
+  api\ */status\?*) jq -R '{context: ., state: "success"}' "$state/statuses" | jq -s '{statuses: .}' | filter ;;
+  api\ */statuses/abc) for arg in "$@"; do case "$arg" in context=*) [ "${arg#context=}" != "${CUT:-}" ] || exit 1; echo "${arg#context=}" >> "$state/statuses" ;; esac; done ;;
+  api\ */commits/*) echo '{"sha": "abc"}' | filter ;;
+  *) echo "unexpected: gh $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$work/checks/gh"
+export CHECKS_STATE="$work/checks/state"
+anew() { rm -rf "$CHECKS_STATE"; mkdir "$CHECKS_STATE"; touch "$CHECKS_STATE"/{runs,watched,statuses}; }
+checked() { # VAR=VALUE...
+  env PATH="$work/checks:$PATH" PAUSE=0 "$@" "$scripts/check_branch.sh" release-next ci.yml deny.yml
+}
+has() { [ "$(paste -sd, "$CHECKS_STATE/$1")" = "$2" ]; } # runs|watched|statuses LINES
+anew
+refute "a workflow that fails is an error" checked FAILS=deny.yml
+check "and then no job counts as passed" has statuses ""
+check "the checks run again on the same commit" checked FAILS=
+check "and it waits for the new runs, not for the earlier ones" has watched 1,2,3,4
+check "each job that passed is reported, and then the whole" has statuses "ci tests,deny tests,all checks passed"
+check "a commit that passed is fine the next time" checked FAILS=
+check "without running anything again" has runs ci.yml,deny.yml,ci.yml,deny.yml
+anew
+refute "a status that can't be written is an error" checked CUT="deny tests"
+check "after that they run again" checked CUT=
+check "up to the last status" test "$(tail -n1 "$CHECKS_STATE/statuses")" = "all checks passed"
+anew
+refute "a branch that moved meanwhile is an error" checked MOVED=def
+check "and nothing is reported for it" has statuses ""
+
+# What only the workflows can do.
+workflows="$scripts/../workflows"
+# shellcheck disable=SC2016 # GitHub's syntax
+check "an advisory on main doesn't stop a release on its way back" \
+  grep -qF "continue-on-error: \${{ matrix.checks == 'advisories' && github.ref != 'refs/heads/main' }}" "$workflows/deny.yml"
+refute "no workflow commits or tags with another address than the owner's public one" grep -rqF 'users.noreply.github.com' "$workflows" "$scripts/release_lib.sh"
+
+# The release pull request.
+project
+git init --quiet --bare "$work/next.git"
+git remote add origin "$work/next.git"
+git push --quiet origin main
+opens() { # READY [VAR=VALUE...]
+  : > "$WROTE"
+  env OUT="$work/plan" READY="$1" "${@:2}" .github/scripts/release_pr.sh open
+}
+run release_pr.sh
+check "the release commit has the owner's public address" test "$(git log -1 --format='%an %ae %ce' release-next)" = "github-actions[bot] ping@cptdawn.dev ping@cptdawn.dev"
+check "a prepared release is pushed" opens true NO_PR=1
+check "and is the branch's commit" test "$(git ls-remote origin refs/heads/release-next | cut -f1)" = "$(git rev-parse release-next)"
+check "it gets a pull request" wrote '^pr create .*--head release-next --base main --title chore(release): v1.1.0 .*--assignee owner'
+check "whose checks are the ones main requires" wrote '^checks release-next ci.yml deny.yml$'
+check "a newer one is pushed too" opens true
+check "and updates our own pull request" wrote '^pr edit 9 '
+git switch --quiet main
+run release_pr.sh
+check "a release that is ready stays as it is" says ready current
+check "its checks are looked at again" opens current
+check "though nothing else happened" test "$(cat "$WROTE")" = "checks release-next ci.yml deny.yml"
+refute "and when they fail, that isn't hidden" opens current CHECKS_FAIL=1
+NO_PR=1 run release_pr.sh
+check "without a pull request it is prepared anew" says ready true
+git switch --quiet main
+check "nothing happens while another release is on its way" opens wait
+check "to any of it" test ! -s "$WROTE"
+check "a release that isn't needed any more" opens false
+check "closes its pull request" wrote '^pr close 9 '
+git switch --quiet release-next
+git -c user.name=someone -c user.email=ping@cptdawn.dev commit --quiet --allow-empty -m "by hand"
+git push --quiet --force origin release-next
+theirs=$(git rev-parse HEAD)
+git switch --quiet main
+git branch --quiet --force release-next main
+check "what someone changed by hand" opens true
+check "isn't replaced" test "$(git ls-remote origin refs/heads/release-next | cut -f1)" = "$theirs"
+refute "and no state means a mistake" opens ""
+
 # The end of a run: back to main through a pull request.
 project
 git init --quiet --bare "$work/origin.git"
@@ -1088,7 +1220,8 @@ refute "which has no part in it" wrote 'AUR'
 tells "${ready[@]}" TAG=v1.0.9 RELEASE=skipped MERGE_BACK=skipped report
 refute "nor in a release that failed" wrote 'AUR'
 
-check "the scripts leave nothing behind elsewhere" test -n "$(ls "$work/tmp")"
+check "the scripts make their temporary folders in TMPDIR" test -n "$(ls "$work/tmp")"
+refute "and name no fixed one" grep -nF /tmp "$scripts"/{release_lib,release_config,security_release,release_pr,release_issues,bring_back,check_branch}.sh
 
 echo
 if ((failures)); then echo "$failures check(s) failed" >&2; exit 1; fi

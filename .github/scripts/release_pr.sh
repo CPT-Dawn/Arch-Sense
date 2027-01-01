@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Keeps a pull request ready with what the next ordinary release will be.
-# Run on a checkout of main. Commits the release on the branch release-next and
-# writes the pull request's title and body to OUT. Pushes and publishes nothing.
-# Does nothing when origin's release-next already starts from this commit.
 #
-# Prints key=value lines for GITHUB_OUTPUT:
+#   release_pr.sh         on a checkout of main: commits the release on the branch
+#                         release-next and writes the pull request's title and
+#                         body to OUT. Pushes nothing. Does nothing when origin's
+#                         release-next already starts from this commit.
+#   release_pr.sh open    after it, with its READY: pushes the branch, opens or
+#                         updates the pull request, and runs its checks. Needs a
+#                         token that may write contents, pull requests, statuses
+#                         and actions.
+#
+# The first prints key=value lines for GITHUB_OUTPUT:
 #   ready    true when it prepared a release, current when the one prepared
 #            before still holds, false when there is nothing to release, wait
 #            while another release is on its way: leave everything as it is
@@ -17,6 +23,43 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/release_lib.sh"
 
 OUT=${OUT:-$(mktemp -d)}
+
+open() {
+  local pr author
+  pr=$(own_pr release-next number)
+  case "$READY" in
+    wait) return ;;
+    false)
+      if [ -n "$pr" ]; then gh pr close "$pr" --repo "$REPO" --comment "Nothing is waiting for a release any more."; fi
+      return ;;
+    # Up to date, but its checks may have failed or been cut short last time.
+    current) ;;
+    true)
+      author=$(changed_by_hand)
+      if [ -n "$author" ]; then
+        echo "::warning::$author has changed release-next, so it was not replaced."
+        return
+      fi
+      git push --quiet --force origin release-next
+      if [ -n "$pr" ]; then
+        gh pr edit "$pr" --repo "$REPO" --title "$(cat "$OUT/title")" --body-file "$OUT/body.md"
+      else
+        gh pr create --repo "$REPO" --head release-next --base main --title "$(cat "$OUT/title")" \
+          --body-file "$OUT/body.md" --assignee "${REPO%%/*}"
+      fi ;;
+    *) die "READY is '$READY', which release_pr.sh never prints" ;;
+  esac
+  "$here/check_branch.sh" release-next "${REQUIRED_WORKFLOWS[@]}"
+}
+case "${1:-}" in
+  "") ;;
+  open) open; exit 0 ;;
+  *) die "unknown command: $1" ;;
+esac
+
+# Without an open pull request, prepare it anew.
+pr=$(own_pr release-next number)
+if [ -z "$pr" ]; then git update-ref -d refs/remotes/origin/release-next; fi
 
 nothing() { echo "$1" >&2; echo "ready=false"; exit 0; }
 wait_for() { echo "$1" >&2; printf 'ready=wait\nmajor=unknown\n'; exit 0; }

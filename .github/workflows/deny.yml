@@ -26,8 +26,9 @@ jobs:
         checks:
           - advisories
           - bans licenses sources
-    # A fresh advisory should not block an unrelated pull request.
-    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
+    # A fresh advisory should not block an unrelated pull request, nor one whose
+    # checks are started by hand (check_branch.sh): only main is held to it.
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.ref != 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +111,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "ping@cptdawn.dev"
           git switch -c advisory-fix
           git apply --index "$RUNNER_TEMP/advisory-fix.patch"
           git commit -m "fix(deps): patch what the daily audit found"

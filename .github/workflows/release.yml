@@ -231,7 +231,7 @@ jobs:
           if [[ "$have" == "$REF" ]]; then exit 0; fi
           tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$RELEASE_TAG" -F message=@plan/tag.txt \
             -f object="$REF" -f type=commit -f 'tagger[name]=github-actions[bot]' \
-            -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' --jq .sha)
+            -f 'tagger[email]=ping@cptdawn.dev' --jq .sha)
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag" --silent
 
       - name: Publish the release

@@ -285,8 +285,9 @@ release_ordinary() { # BASE
     finish none "$new waits until $base is a week old, on $(date -u -d "@$(due "$base")" +%F)"
   fi
   if too_many; then finish hold "$TOO_MANY"; fi
-  if author=$(git log -1 --format=%ae origin/release-next 2> /dev/null) && [ "$author" != "$GIT_AUTHOR_EMAIL" ]; then
-    finish hold "someone has changed the release pull request by hand. $MERGE_IT to release $new as it says there, or delete its branch release-next."
+  author=$(changed_by_hand)
+  if [ -n "$author" ]; then
+    finish hold "$author has changed the release pull request by hand. $MERGE_IT to release $new as it says there, or delete its branch release-next."
   fi
   audit_main "$base"
 

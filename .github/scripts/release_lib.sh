@@ -26,8 +26,9 @@ source "$here/release_config.sh"
 LOCK=${MANIFEST%.toml}.lock
 
 # A runner has no git identity, and a merge needs one as much as a commit does.
+# The address is the owner's public one, so only the name tells who wrote it.
 export GIT_AUTHOR_NAME='github-actions[bot]' GIT_COMMITTER_NAME='github-actions[bot]'
-export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+export GIT_AUTHOR_EMAIL='ping@cptdawn.dev'
 export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 
 # In bash, a failure inside $(...) is ignored by default.
@@ -87,16 +88,37 @@ crates_of() { # MANIFEST TARGET
     --target "$2" --prefix none | awk 'NF { print $1, $2 }'
 }
 
+# What a Cargo.toml says about what ships: all of it but the dev-dependencies,
+# comments and blank lines. Workspace dependencies may be for tests alone, so
+# those count through the crates that use them.
+shipped_manifest() { # FILE
+  local file root
+  file=$(realpath "$1")
+  awk '/^[[:space:]]*\[/ { off = /^[[:space:]]*\[((target\..*\.)?dev[-_]dependencies|workspace\.dependencies)(\.[^]]*)?\]/ }
+    !off && !/^[[:space:]]*(#|$)/' "$file"
+  root=$(cargo metadata --no-deps --format-version 1 --manifest-path "$file") || return
+  jq -S '(.workspace_root + "/") as $root | [.packages[] | {name, dependencies: [.dependencies[]
+    | select(.kind != "dev") | .path |= (. // "" | ltrimstr($root))]}]' <<< "$root"
+}
+
 # Whether HEAD would ship something that the release BASE doesn't.
 ships_something_new() { # BASE
-  local base=$1 path paths=(.) changed old now before
+  local base=$1 path paths=(.) changed old now before file manifests
   for path in "${UNSHIPPED[@]}"; do paths+=(":(exclude,glob)$path" ":(exclude,glob)$path/**"); done
   changed=$(git diff --name-only "$base" HEAD -- "${paths[@]}")
   [ -n "$changed" ] || return 1
-  if grep -qvE '(^|/)Cargo\.lock$' <<< "$changed"; then return 0; fi
-  # Only a lockfile moved, and it lists more than what ships.
+  if grep -qvE '(^|/)Cargo\.(lock|toml)$' <<< "$changed"; then return 0; fi
+  # Only manifests and lockfiles moved, and they list more than what ships.
   old=$(mktemp -d)/$APP
   git worktree add --quiet --detach "$old" "$base" || die "can't check out $base"
+  mapfile -t manifests < <(grep -E '(^|/)Cargo\.toml$' <<< "$changed")
+  for file in "${manifests[@]}"; do
+    # A crate that is new or gone.
+    if [ ! -f "$old/$file" ] || [ ! -f "$file" ]; then git worktree remove --force "$old"; return 0; fi
+    before=$(shipped_manifest "$old/$file") || die "can't read $file of $base"
+    now=$(shipped_manifest "$file") || die "can't read $file"
+    if [ "$before" != "$now" ]; then git worktree remove --force "$old"; return 0; fi
+  done
   before=$(shipped_crates "$old") || die "can't list what $base ships"
   now=$(shipped_crates .) || die "can't list what main ships"
   git worktree remove --force "$old"
@@ -148,6 +170,14 @@ asks() { # BASE
 is_plain() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 is_tagged() { git rev-parse --quiet --verify "refs/tags/v$1" > /dev/null; } # VERSION
+
+# Who changed the release pull request by hand, or nothing. Told by the name: the
+# owner commits with the same address as the scripts.
+changed_by_hand() {
+  local author
+  author=$(git log -1 --format=%an origin/release-next 2> /dev/null) || return 0
+  if [ "$author" != "$GIT_AUTHOR_NAME" ]; then echo "$author"; fi
+}
 
 # This repository's open pull request from BRANCH. A fork can have a branch of
 # the same name. FIELD is number or url.
