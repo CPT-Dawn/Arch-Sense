@@ -12,6 +12,9 @@ OTHER_TARGET=""       # the platform those are built for
 # The workflows whose checks main requires.
 # shellcheck disable=SC2034 # bring_back.sh reads it
 REQUIRED_WORKFLOWS=(ci.yml deny.yml)
+# Where the owner reads how to release by hand.
+# shellcheck disable=SC2034 # security_release.sh reads it
+RELEASE_DOCS="CONTRIBUTING.md, Releases"
 # Writes the version wherever else it is kept.
 # shellcheck disable=SC2329 # release_config.sh may replace it
 also_version() { :; } # DIR NEW
@@ -43,7 +46,20 @@ declare -p AUR_PACKAGES > /dev/null 2>&1 ||
 
 # The newest vX.Y.Z tag. Pre-releases don't count.
 latest_tag() {
-  git tag --list 'v*' --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true
+  local tags
+  tags=$(git tag --list 'v*' --sort=-v:refname) || die "can't list the tags"
+  grep -m1 -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$tags" || true
+}
+
+# What the tag of a release says.
+tag_message() { git for-each-ref --format='%(contents)' "refs/tags/$1" || die "can't read the tag $1"; } # TAG
+
+# Whether the release TAG is an undo, after which nothing is released until the
+# owner merges the release pull request.
+undid_a_release() { # TAG
+  local message
+  message=$(tag_message "$1") || exit 1
+  grep -q '^Undoes: ' <<< "$message"
 }
 
 # The day (in seconds) the release TAG was made.
@@ -105,7 +121,7 @@ shipped_manifest() { # FILE
 ships_something_new() { # BASE
   local base=$1 path paths=(.) changed old now before file manifests
   for path in "${UNSHIPPED[@]}"; do paths+=(":(exclude,glob)$path" ":(exclude,glob)$path/**"); done
-  changed=$(git diff --name-only "$base" HEAD -- "${paths[@]}")
+  changed=$(git diff --name-only "$base" HEAD -- "${paths[@]}") || die "can't compare main with $base"
   [ -n "$changed" ] || return 1
   if grep -qvE '(^|/)Cargo\.(lock|toml)$' <<< "$changed"; then return 0; fi
   # Only manifests and lockfiles moved, and they list more than what ships.
@@ -172,10 +188,14 @@ is_plain() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 is_tagged() { git rev-parse --quiet --verify "refs/tags/v$1" > /dev/null; } # VERSION
 
 # Who changed the release pull request by hand, or nothing. Told by the name: the
-# owner commits with the same address as the scripts.
+# owner commits with the same address as the scripts. A branch that outlived its
+# pull request doesn't count.
 changed_by_hand() {
-  local author
-  author=$(git log -1 --format=%an origin/release-next 2> /dev/null) || return 0
+  local author number
+  git rev-parse --quiet --verify refs/remotes/origin/release-next > /dev/null || return 0
+  number=$(own_pr release-next number)
+  [ -n "$number" ] || return 0
+  author=$(git log -1 --format=%an refs/remotes/origin/release-next)
   if [ "$author" != "$GIT_AUTHOR_NAME" ]; then echo "$author"; fi
 }
 
@@ -203,23 +223,34 @@ missing_from() { # TAG
   done
 }
 
-# The updated crates that DIR's MANIFEST names itself, as "a 1.2.3" lines.
+# The updated crates that DIR's MANIFEST names itself, as "a 1.2.3" lines, and
+# "indirect" for each of the others. The project's own crates, and those it names
+# for tests alone, aren't updates.
 updated() { # DIR BASE MANIFEST
-  local dir=$1 base=$2 lock=${3%.toml}.lock direct name version
+  local dir=$1 base=$2 lock=${3%.toml}.lock about direct ours name version
   git cat-file -e "$base:$lock" 2> /dev/null || return 0 # the last release didn't have it
-  direct=$(cargo metadata --no-deps --format-version 1 --manifest-path "$dir/$3" |
-    jq -r '.packages[].dependencies[] | select(.kind != "dev" and .path == null) | .name' | sort -u)
+  about=$(cargo metadata --no-deps --format-version 1 --manifest-path "$dir/$3")
+  direct=$(jq -r '.packages[].dependencies[] | select(.kind != "dev" and .path == null) | .name' <<< "$about")
+  ours=$(jq -r '.packages[] | .name, (.dependencies[] | select(.kind == "dev") | .name)' <<< "$about")
   LC_ALL=C comm -13 <(git show "$base:$lock" | locked) <(locked < "$dir/$lock") |
     while IFS=@ read -r name version; do
-      if grep -qxF "$name" <<< "$direct"; then echo "$name $version"; fi
+      if grep -qxF "$name" <<< "$direct"; then
+        echo "$name $version"
+      elif ! grep -qxF "$name" <<< "$ours"; then
+        echo indirect
+      fi
     done
 }
 
-# Commits release NEW of everything in DIR, a checkout of main.
+# Commits release NEW of everything in DIR, a checkout of main. $OUT/updates
+# names the updated crates, and is empty when there are none.
 prepare_release() { # DIR NEW BASE
   local dir=$1 new=$2 base=$3 updates manifest
-  updates=$(for manifest in "$MANIFEST" "${OTHER_CRATES[@]}"; do updated "$dir" "$base" "$manifest"; done | listed)
-  echo "${updates:-indirect ones only}" > "$OUT/updates"
+  updates=$(for manifest in "$MANIFEST" "${OTHER_CRATES[@]}"; do updated "$dir" "$base" "$manifest"; done)
+  if [ -n "$updates" ]; then
+    updates=$(sed '/^indirect$/d' <<< "$updates" | listed)
+    echo "${updates:-indirect ones only}"
+  fi > "$OUT/updates"
   take_unreleased "$dir/CHANGELOG.md" > "$OUT/unreleased.md"
   (cd "$dir" && prepared_section "$new" "$OUT/unreleased.md" "$OUT/updates") > "$OUT/section.md"
   add_changelog "$dir" "$OUT/section.md" "$new" "${base#v}"

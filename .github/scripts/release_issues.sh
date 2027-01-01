@@ -39,7 +39,7 @@ settle() { # TITLE COMMENT
 }
 tag_exists() { # TAG
   local refs
-  refs=$(gh api "repos/$REPO/git/matching-refs/tags/$1" --jq '.[].ref')
+  refs=$(gh api "repos/$REPO/git/matching-refs/tags/$1" --jq '.[].ref') || die "can't read whether $1 is tagged"
   grep -qxF "refs/tags/$1" <<< "$refs"
 }
 
@@ -111,7 +111,8 @@ If it turns out to be bad, \`gh workflow run security-release.yml -f undo=OLDER_
 }
 
 ask() {
-  local major="A major version needs your yes" change="A change needs your yes" title why pr checks=""
+  local major="A major version needs your yes" change="A change needs your yes" title why pr base checks=""
+  local rest="Security fixes still go out on their own, and everything else waits with this version."
   # shellcheck disable=SC2153 # MAJOR comes from the workflow
   if [ "$MAJOR" = unknown ]; then return; fi # another release is on its way
   if [ "$MAJOR" = true ]; then
@@ -124,6 +125,8 @@ ask() {
   if [ "$MAJOR" != true ] && [ -z "$ASKS" ]; then return; fi
   pr=$(own_pr release-next url)
   [ -n "$pr" ] || die "release-next has no open pull request to ask about"
+  base=$(latest_tag)
+  if undid_a_release "$base"; then rest="Until then automatic releases stay paused, security fixes included, because $base undid a release."; fi
   # shellcheck disable=SC2153 # CHECKS comes from the workflow
   if [ "$CHECKS" != success ]; then
     checks="
@@ -134,7 +137,7 @@ ask() {
 
 **To release it, open $pr and tap Merge.** Nothing else is needed: it is then tested, installed on a clean Arch system and published by itself. A failure opens an issue.$checks
 
-To wait, do nothing. Security fixes still go out on their own, and everything else waits with this version."
+To wait, do nothing. $rest"
 }
 
 case "${1:-}" in
