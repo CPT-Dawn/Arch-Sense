@@ -26,8 +26,6 @@ on:
     workflows: [cargo-deny]
     types: [completed]
     branches: [main]
-  push: # TEMPORARY: registers this file with GitHub, for a dry run
-    branches: [ci/auto-release]
   workflow_dispatch:
     inputs:
       undo:

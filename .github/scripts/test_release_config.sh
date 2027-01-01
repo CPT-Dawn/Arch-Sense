@@ -18,7 +18,8 @@ failures=0
 check() { # DESCRIPTION COMMAND...
   local what=$1
   shift
-  if "$@" > "$work/log" 2>&1; then echo "ok:   $what"; else echo "FAIL: $what"; sed 's/^/      /' "$work/log"; failures=$((failures + 1)); fi
+  # In a subshell: die in release_lib.sh exits.
+  if ("$@") > "$work/log" 2>&1; then echo "ok:   $what"; else echo "FAIL: $what"; sed 's/^/      /' "$work/log"; failures=$((failures + 1)); fi
 }
 has() { grep -qF -- "$2" <<< "$1"; }
 lacks() { ! has "$@"; }
