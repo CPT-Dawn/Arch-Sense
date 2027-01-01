@@ -40,7 +40,7 @@ only_draws() { # FILE
   crates=$(printf '%s\n' "${HARDWARE_CRATES[@]}" "${OTHER_DEPENDENCIES[@]}" | grep -vx ratatui | tr - _ | paste -sd'|')
   types=$(grep -oE '\b[A-Z][A-Za-z]*\b' <<< "${DRAWS_WITH#*crate::}" | grep -vx Theme | paste -sd'|')
   found=$(
-    grep -nE "$REACHES" "$1" || true
+    grep -nE "$REACHES" "$1" | grep -vE '^[0-9]+:[[:space:]]*//' || true
     imports "$1" | grep -vxE "($DRAWS_WITH)(::\w+)*" || true
     code "$1" | grep -nE "\buse (::)?($crates)\b|\b($crates)::" || true
     code "$1" | grep -nE "^[[:space:]]*(unsafe )?impl\b.*\b($types)\b" || true # it could change the app's own fields
