@@ -41,6 +41,21 @@ sorted_out() {
 }
 check "every dependency is sorted into hardware or not" sorted_out
 
+# The kernel module's package has its own workflow, and the same rule.
+gated() { # WORKFLOW
+  if sed '/^  publish:/,$d' "$1" | grep -n AUR_SSH_PRIVATE_KEY; then
+    echo "Only the publish job of $1 may use the AUR key, because that job waits for the owner."
+    return 1
+  fi
+  if ! sed '1,/^  publish:/d' "$1" | grep -x '    environment: hardware-release'; then
+    echo "The publish job of $1 has to wait for the owner in the environment hardware-release."
+    return 1
+  fi
+}
+check "the push of the kernel module's package waits for the owner" gated .github/workflows/aur-linuwu.yml
+sed '/^    environment:/d' .github/workflows/aur-linuwu.yml > "$work/ungated.yml"
+check "a push that doesn't wait is noticed" bash -c "$(declare -f gated)"'; ! gated "$1"' _ "$work/ungated.yml"
+
 # One change at a time, each compared with this commit as the last release.
 git clone --quiet --no-hardlinks . "$work/copy"
 cd "$work/copy"
