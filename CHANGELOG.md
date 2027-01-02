@@ -2,6 +2,12 @@
 
 What changed in each release. The full notes for every version are on [GitHub Releases](https://github.com/CPT-Dawn/Arch-Sense/releases).
 
+## [2.1.3] - 2027-01-02
+
+A maintenance release; no config, CLI or file-location changes.
+
+- **Dependencies:** updated anyhow 1.0.106, serde_json 1.0.158, signal-hook 0.4.7.
+
 ## [2.1.2] - 2026-12-31
 
 Static colours on four-zone keyboards now always reach every zone; no config, CLI or file-location changes.
